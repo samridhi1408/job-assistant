@@ -19,6 +19,8 @@ applying. Keep checked rows in this file to preserve your application history.
 ## Listings
 """
 POSTED = re.compile(r"<!-- posted:([^>]+) -->")
+FIELD_SEPARATOR = " · "
+FIELD_SEPARATOR_ENTITY = " &#183; "
 IDENTITY = re.compile(r"<!-- job:([a-f0-9]{64}) url:([a-f0-9]{64}) -->")
 
 
@@ -61,8 +63,12 @@ def merge(current, listings):
         job_id, url_id = listing_identity(*parts, url)
         if job_id in known_jobs or url_id in known_urls:
             continue
-        label = " · ".join(parts)
-        label = re.sub(r'([\\*_{}\[\]()<>!#&])', r'\\\1', label)
+        escaped = [
+            re.sub(r'([\\*_{}\[\]()<>!#&])', r'\\\1', part)
+            .replace(FIELD_SEPARATOR, FIELD_SEPARATOR_ENTITY)
+            for part in parts
+        ]
+        label = FIELD_SEPARATOR.join(escaped)
         target = quote(url, safe=":/?=&%+@,;~-")
         posted = posting_date(listing.get("posted_at"))
         display_date = posted[:10] if posted else "Posting date unavailable"

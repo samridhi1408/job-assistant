@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+from itertools import combinations
 from pathlib import Path
 from urllib.parse import quote
 
@@ -11,7 +12,7 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
 from ingest import canonical_url
-from job_tracker import IDENTITY, POSTED
+from job_tracker import FIELD_SEPARATOR, FIELD_SEPARATOR_ENTITY, IDENTITY, POSTED, listing_identity
 
 HEADERS = ["Posted", "Company", "Role", "Location", "Apply URL", "Status", "Notes"]
 TAB = "Jobs"
@@ -19,25 +20,47 @@ SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 ROW = re.compile(r"^- \[([ xX])\] (.*?) · \[Apply\]\((https://[^ )]+)\) ")
 
 
+def listing_fields(label, url, job_id):
+    # The first separator always follows the tracker-generated date label.
+    _, _, description = label.partition(FIELD_SEPARATOR)
+    parts = [
+        re.sub(r"\\([\\*_{}\[\]()<>!#&])", r"\1",
+               part.replace(FIELD_SEPARATOR_ENTITY, FIELD_SEPARATOR))
+        for part in description.split(FIELD_SEPARATOR)
+    ]
+    if len(parts) == 3:
+        return parts
+
+    # Older rows also used the separator inside field values. The existing
+    # listing identity lets us verify where those fields originally ended.
+    for company_end, role_end in combinations(range(1, len(parts)), 2):
+        fields = tuple(
+            FIELD_SEPARATOR.join(group)
+            for group in (parts[:company_end], parts[company_end:role_end], parts[role_end:])
+        )
+        if listing_identity(*fields, url)[0] == job_id:
+            return fields
+    raise ValueError("Could not determine the company, role, and location")
+
+
 def tracker_rows(markdown):
     result = []
-    for line in markdown.splitlines():
-        if not IDENTITY.search(line):
+    for line_number, line in enumerate(markdown.splitlines(), 1):
+        identity = IDENTITY.search(line)
+        if identity is None:
             continue
         match = ROW.match(line)
-        if not match:
-            raise ValueError("A job tracker row could not be read")
+        if match is None:
+            raise ValueError(f"Could not read job tracker row {line_number}")
         checked, label, url = match.groups()
-        parts = label.split(" · ")
-        if len(parts) != 4:
-            raise ValueError("A job tracker row has unexpected fields")
-        # The exact timestamp is recorded separately from the displayed date.
-        _, company, role, location = parts
+        url = canonical_url(url)
         date = POSTED.search(line)
-        fields = [re.sub(r"\\([\\*_{}\[\]()<>!#&])", r"\1", part)
-                  for part in (company, role, location)]
+        try:
+            fields = listing_fields(label, url, identity[1])
+        except ValueError as error:
+            raise ValueError(f"Could not read job tracker row {line_number}: {error}") from None
         result.append([
-            date[1][:10] if date else "", *fields, canonical_url(url),
+            date[1][:10] if date else "", *fields, url,
             "Applied" if checked.lower() == "x" else "Not applied", "",
         ])
     return result

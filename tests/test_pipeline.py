@@ -201,6 +201,27 @@ class PipelineTests(unittest.TestCase):
         inbox = json.loads((self.directory / "artifacts/tracker-input.json").read_text())
         self.assertEqual([row["url"] for row in inbox], [recent.url])
 
+    def test_sheets_reads_literal_separators_in_current_and_legacy_tracker_rows(self):
+        listing = {
+            "company": "Example · Research & Development",
+            "title": "Software Engineer · Health [Data]",
+            "location": "Remote · United States",
+            "url": URL,
+            "posted_at": "2026-12-23",
+            "target_year_stated": False,
+            "full_time_stated": True,
+        }
+        markdown, _ = job_tracker.merge("", [listing])
+        markdown = markdown.replace("- [ ] ", "- [x] ", 1)
+        self.assertIn(" &#183; ", markdown)
+        legacy = markdown.replace(" &#183; ", " · ")
+        expected = [[
+            "2026-12-23", listing["company"], listing["title"], listing["location"],
+            URL, "Applied", "",
+        ]]
+        self.assertEqual(sync_sheets.tracker_rows(markdown), expected)
+        self.assertEqual(sync_sheets.tracker_rows(legacy), expected)
+
     def test_sheets_inserts_new_jobs_at_the_top_and_preserves_edits(self):
         from unittest.mock import Mock
 
