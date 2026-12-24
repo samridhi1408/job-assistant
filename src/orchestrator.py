@@ -41,9 +41,15 @@ def input_json(env, relative):
         ) from None
 
 
+def listing_data(job):
+    return {"company": job.company, "title": job.title, "location": job.location,
+            "url": job.url, "posted_at": job.posted_at, "role": job.role,
+            "target_year_stated": job.target_year_stated, "full_time_stated": job.full_time_stated,
+            "followed": job.followed}
+
+
 def report_matches(jobs):
-    listings = [{"company": job.company, "title": job.title, "location": job.location,
-                 "url": job.url, "posted_at": job.posted_at} for job in jobs]
+    listings = [listing_data(job) for job in jobs]
     if listings:
         write(ROOT / "artifacts/matched-jobs.json", dump(listings))
     summary_path = os.getenv("GITHUB_STEP_SUMMARY")
@@ -56,7 +62,14 @@ def report_matches(jobs):
                 label = re.sub(r"([\\`*_{}\[\]()<>!#&])", r"\\\1", label)
                 url = quote(listing["url"], safe=":/?=&%+@,;~-")
                 posted = listing["posted_at"][:10] if listing["posted_at"] else "Posting date unavailable"
-                stream.write(f"- {posted} · {label} · [Open application]({url})\n")
+                details = [
+                    listing["role"],
+                    "2027 stated" if listing["target_year_stated"] else "Start year unstated",
+                    "Full-time" if listing["full_time_stated"] else "Verify full-time",
+                ]
+                if listing["followed"]:
+                    details.insert(0, "Followed company")
+                stream.write(f"- {posted} · {label} · {' · '.join(details)} · [Open application]({url})\n")
             if len(listings) > 100:
                 stream.write("\nDownload the matched-jobs artifact for the full list.\n")
     return listings
@@ -83,9 +96,8 @@ def run(args, state_path):
     if os.environ.get("JOB_TRACKER_ENABLED") == "true" and not args.ingest_only:
         snapshot = Path(os.environ["JOB_TRACKER_PATH"]).read_text(encoding="utf-8")
         scanned, feed_errors = ingest(feeds, {}, None)
-        scanned = select_untracked(scanned, snapshot, os.environ["JOB_TRACKER_SINCE"])
-        tracker_input = [{"company": job.company, "title": job.title, "location": job.location,
-                          "url": job.url, "posted_at": job.posted_at} for job in scanned]
+        scanned = select_untracked(scanned, snapshot, os.getenv("JOB_TRACKER_SINCE"))
+        tracker_input = [listing_data(job) for job in scanned]
         if tracker_input:
             write(ROOT / "artifacts/tracker-input.json", dump(tracker_input))
         jobs = select_new(scanned, seen_for_ingest, None)
@@ -105,7 +117,7 @@ def run(args, state_path):
     if not jobs:
         return summary
 
-    quant_path = ROOT / "resume/quant_resume.local.md"
+    life_sciences_path = ROOT / "resume/life_sciences_resume.local.md"
     default_path = None
     facts = input_json("MASTER_FACTS_JSON", "data/master_facts.json")
     profile = input_json("JOB_PROFILE_JSON", "config/profile.json")
@@ -116,11 +128,11 @@ def run(args, state_path):
     remaining = calls_cap
     from form_fill import form_fill
 
-    for job in sorted(jobs, key=lambda item: item.priority)[:jobs_cap]:
+    for job in jobs[:jobs_cap]:
         directory = ROOT / "artifacts" / job.job_hash
         try:
-            if job.is_quant and quant_path.is_file():
-                path = quant_path
+            if job.role == "Life sciences / healthtech" and life_sciences_path.is_file():
+                path = life_sciences_path
             else:
                 if default_path is None:
                     default_path = private_path("resume/base_resume.md") if args.no_sync else sync_docs()
@@ -164,7 +176,7 @@ def run(args, state_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Prepare Summer 2027 job application drafts")
+    parser = argparse.ArgumentParser(description="Track 2027 full-time jobs and prepare optional application drafts")
     parser.add_argument("--ingest-only", action="store_true", help="Count new eligible postings")
     parser.add_argument("--links-only", action="store_true", help="Report application links without drafting")
     parser.add_argument("--no-sync", action="store_true", help="Use the local base resume")

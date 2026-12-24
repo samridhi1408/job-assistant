@@ -1,11 +1,12 @@
-# Summer 2027 job assistant
+# 2027 full-time job assistant
 
 Requires Python 3.11+ on Linux or macOS. Install with `python -m pip install -r requirements.txt` and `python -m playwright install chromium`.
 
-1. The default sources are the [SimplifyJobs Summer 2027 internship feed](https://github.com/SimplifyJobs/Summer2027-Internships) and the Greenhouse boards in the [StoreSignal ATS directory](https://github.com/storesignalhq/ats-job-boards). Each run rotates through 64 Greenhouse boards. Coverage depends on the directory, and direct checks of a given board can be about a day apart. Add sources to `config/feeds.json` or supplement the defaults with `JOB_ASSISTANT_FEEDS_JSON`. ATS entries use `type` (greenhouse, lever, or ashby), `board`, and `company`. RSS entries use `type: rss` and `url`, with optional company and location defaults. Curated entries use `type: curated` and a JSON URL serving an array of title, company, location, apply_url, and optional description objects. A source dedicated to the season can set `season: Summer 2027`. Set `us_remote: true` only for a source whose unspecified remote locations are restricted to the US.
-2. Put your resume in `resume/base_resume.local.md` or set `GOOGLE_DOC_ID` and supply either `GOOGLE_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_OAUTH_TOKEN_JSON` / `GOOGLE_OAUTH_TOKEN_FILE`. Grant the credential access to the document and enable the Drive API. Run `python src/sync_docs.py` for a standalone Markdown pull. Its default destination is `resume/base_resume.md`, so review changes before committing. Actions can use the `LOCAL_BASE_RESUME` secret as a fallback. An optional `resume/quant_resume.local.md` (or the `QUANT_BASE_RESUME` secret) supplies the base for quant and quant-adjacent roles.
-3. Add reviewed replacements in `data/master_facts.local.json` or `MASTER_FACTS_JSON`. Each item in `resume_bullets` has an `id`, a verbatim original bullet body under `replaces`, and a verbatim approved alternative for the same entry under `text`. Put the exported skill in `skills/resume_tailor_skill.local.md` or `RESUME_TAILOR_SKILL`. Without an OpenAI key or usable JD sections, the base resume is used as-is.
-4. Add `config/profile.local.json` or `JOB_PROFILE_JSON` with `fields` mapping profile keys to strings and `portals` keyed by HTTPS hostname. Each portal entry has a `form` CSS selector, a `resume` file-input selector, and `fields` mapping profile keys to form-relative selectors. Use ISO dates for keys ending in `_date` and yes/no for `work_authorized_us`, `requires_sponsorship_now`, and `requires_sponsorship_future`. Unknown questions are left for manual review.
+1. The tracker looks for U.S. full-time software engineering, biotech, biopharma, healthtech, bioinformatics, computational biology, biostatistics, and related dry-lab roles. It rejects internships, co-ops, explicitly non-permanent roles, and postings explicitly limited to a different cohort. Listings that omit a start year or employment type are marked for review in the Actions summary and checklist.
+2. The default sources include the [2027 new-grad software feed](https://github.com/ApplyGuy/2027-New-Grad-Jobs), direct life sciences and healthtech boards, and a rotating sample of 64 [Greenhouse boards](https://github.com/storesignalhq/ats-job-boards). The new-grad feed uses the employer's listing link. Tamarind Bio and Valthos are prioritized as followed employers. LinkedIn is used to seed employer selection; the workflow reads public employer boards and does not access LinkedIn. Add a verified board to `config/feeds.json` or the `JOB_ASSISTANT_FEEDS_JSON` repository variable. ATS entries use `type` (`greenhouse`, `lever`, or `ashby`), `board`, and `company`. Optional `domain` identifies a biotech, biopharma, or healthtech board, and `followed: true` prioritizes a board. RSS entries use `type: rss` and `url`, with optional company and location defaults. Curated JSON entries use `type: curated` and a URL serving an array of title, company, location, apply_url, and optional description, employment_type, and posted_at fields. Set `us_remote: true` only when the source restricts unspecified remote locations to the U.S.
+3. Put your resume in `resume/base_resume.local.md` or set `GOOGLE_DOC_ID` and supply either `GOOGLE_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_OAUTH_TOKEN_JSON` / `GOOGLE_OAUTH_TOKEN_FILE`. Grant the credential access to the document and enable the Drive API. Run `python src/sync_docs.py` for a standalone Markdown pull. Its default destination is `resume/base_resume.md`, so review changes before committing. Actions can use the `LOCAL_BASE_RESUME` secret as a fallback. An optional `resume/life_sciences_resume.local.md` (or the `LIFE_SCIENCES_BASE_RESUME` secret) supplies the base for life sciences and healthtech roles.
+4. Add reviewed replacements in `data/master_facts.local.json` or `MASTER_FACTS_JSON`. Each item in `resume_bullets` has an `id`, a verbatim original bullet body under `replaces`, and a verbatim approved alternative for the same entry under `text`. Put the exported skill in `skills/resume_tailor_skill.local.md` or `RESUME_TAILOR_SKILL`. Without an OpenAI key or usable JD sections, the base resume is used as-is.
+5. Add `config/profile.local.json` or `JOB_PROFILE_JSON` with `fields` mapping profile keys to strings and `portals` keyed by HTTPS hostname. Each portal entry has a `form` CSS selector, a `resume` file-input selector, and `fields` mapping profile keys to form-relative selectors. Use ISO dates for keys ending in `_date` and yes/no for `work_authorized_us`, `requires_sponsorship_now`, and `requires_sponsorship_future`. Unknown questions are left for manual review.
 
 Run `DRY_RUN_SUBMIT=true python src/orchestrator.py`. Use `--ingest-only` for an eligibility count, `--links-only` to save all new matching application links without loading a resume, or `--no-sync` for a local resume. Set `NOTIFY_WEBHOOK_URL` to an HTTPS endpoint that accepts the JSON summary. No posting is submitted. Playwright fills the offline copy of a mapped HTML form and saves a screenshot with the application URL in draft metadata. Portals requiring JavaScript, login, redirects, or intermediate steps are handled manually. Review the generated PDF and re-enter or upload the draft in the live portal.
 
@@ -13,7 +14,7 @@ Actions runs on the default branch every 15 minutes and supports manual dispatch
 
 Run the fixture suite with `PYTHONPATH=src python -m unittest discover -s tests -v` after installing Chromium.
 
-On the private repository, the workflow updates the [GitHub job tracker](https://github.com/YuvrajDoshi01/job-assistant/blob/job-tracker/JOB_TRACKER.md). Edit that file on the `job-tracker` branch and change a job’s checkbox from `[ ]` to `[x]` when you apply. Keep the row in place for future deduplication.
+On the private repository, the workflow updates the [GitHub job tracker](https://github.com/samridhi1408/job-assistant/blob/job-tracker/JOB_TRACKER.md). Edit that file on the `job-tracker` branch and change a job’s checkbox from `[ ]` to `[x]` when you apply. Keep the row in place for future deduplication.
 
 For a local record of manual applications, download the `matched-jobs`
 artifact from an Actions run and import it locally:
@@ -27,17 +28,15 @@ reports in one command. In `JOB_TRACKER.local.md`, change a job's checkbox from
 `[ ]` to `[x]` after applying. Keep checked rows in the file so future imports
 retain their status. The checklist is excluded from Git.
 
-The Actions summary and tracker sort by the source-reported posting date, newest first. Listings with no posting date are shown last.
-
-On the private repository, discovery compares each scan with the GitHub tracker and only reports previously untracked jobs posted after the initial tracker’s newest posting timestamp (December 23, 2026 at 16:08:16 UTC). The cutoff stays fixed so boards visited later in the rotation can still contribute qualifying listings. Listings without a posting timestamp are excluded from these incremental updates.
+The Actions summary prioritizes followed employers, explicit 2027 matches, and stated full-time status. The checklist orders entries by posting date and retains existing checkboxes. The optional Actions repository variable `JOB_TRACKER_SINCE` accepts an ISO timestamp or date. When set, the tracker admits only listings with a known posting date after that cutoff. A blank setting includes open listings with no reported posting date.
 
 ## Always-on fallback scheduler
 
-The Worker in `scheduler/` checks GitHub at :12, :27, :42, and :57 UTC.
+Deploy `samridhi-job-assistant-2027-cron` as a separate Worker after the 2027 workflow is on `main`. It checks GitHub at :12, :27, :42, and :57 UTC.
 It dispatches the same workflow when no run has been recorded for that
 15-minute slot. Dispatches appear as `workflow_dispatch` in GitHub Actions.
 
-Create a fine-grained GitHub token limited to `job-assistant` with **Actions:
+The Worker targets `samridhi1408/job-assistant` via `GITHUB_REPOSITORY` in `scheduler/wrangler.toml`. Create a fine-grained GitHub token limited to this repository with **Actions:
 Read and write**. Use a terminal signed in to Cloudflare and, from the project
 root, run:
 

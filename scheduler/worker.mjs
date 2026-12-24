@@ -1,8 +1,9 @@
-const workflow =
-  "https://api.github.com/repos/YuvrajDoshi01/job-assistant/actions/workflows/job-assistant.yml";
-
-export async function dispatchIfMissing(token, scheduledTime, fetchRun = fetch) {
+export async function dispatchIfMissing(token, scheduledTime, repository, fetchRun = fetch) {
   if (!token) throw new Error("Missing GITHUB_WORKFLOW_TOKEN secret");
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    throw new Error("GITHUB_REPOSITORY must be owner/repository");
+  }
+  const workflow = `https://api.github.com/repos/${repository}/actions/workflows/job-assistant.yml`;
 
   const slot = new Date(scheduledTime);
   const offset = (slot.getUTCMinutes() - 7 + 60) % 15;
@@ -34,6 +35,8 @@ export async function dispatchIfMissing(token, scheduledTime, fetchRun = fetch) 
 
 export default {
   async scheduled(controller, env) {
-    console.log(await dispatchIfMissing(env.GITHUB_WORKFLOW_TOKEN, controller.scheduledTime));
+    console.log(await dispatchIfMissing(
+      env.GITHUB_WORKFLOW_TOKEN, controller.scheduledTime, env.GITHUB_REPOSITORY,
+    ));
   },
 };

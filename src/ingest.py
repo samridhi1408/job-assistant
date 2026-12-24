@@ -18,7 +18,11 @@ ENDPOINTS = {
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{}",
 }
 GREENHOUSE_BATCH_SIZE = 64
-US_CITIES = re.compile(r"\b(?:NYC|New York City|San Francisco|Seattle|Chicago|Boston)\b|^SF$", re.I)
+US_CITIES = re.compile(
+    r"\b(?:NYC|New York City|New York|San Francisco|Bay Area|Seattle|Chicago|Boston|"
+    r"Pittsburgh|San Diego|Los Angeles|Salt Lake City|Raleigh|Mountain View|"
+    r"Philadelphia|Houston|Dallas|Atlanta|Baltimore)\b|^SF$", re.I
+)
 TRACKING = {"source", "ref", "referrer", "gh_src", "lever-source", "fbclid", "gclid"}
 STATES = (
     "Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|"
@@ -32,18 +36,69 @@ STATE_CODES = (
     "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV "
     "NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC"
 ).replace(" ", "|")
-US = re.compile(r"\b(?:United States|USA|U\.S\.?|US|Washington,?\s*D\.?C\.?)\b", re.I)
+US = re.compile(r"\b(?:United States|USA|U\.S|US|Washington,?\s*D\.?C)\b", re.I)
 US_STATE = re.compile(rf"(?:,\s*|\s-\s)(?:(?i:{STATES})|{STATE_CODES})\b")
-SUMMER = re.compile(r"\b(?:summer[\s,-]+(?:of\s+)?2027|2027[\s,-]+summer)\b", re.I)
-INTERN = re.compile(r"\b(?:internships?|interns?|co[- ]?op)\b", re.I)
-CORE = re.compile(
-    r"\b(?:software (?:engineer(?:ing)?|developer|development)|SWE|"
-    r"(?:quant|quantitative) (?:research(?:er)?|dev(?:eloper|elopment)?|engineer(?:ing)?))\b",
-    re.I,
+TARGET_YEAR = "2027"
+NON_PERMANENT = re.compile(
+    r"\b(?:internships?|interns?|co[- ]?op|part[- ]?time|temporar(?:y|ily)|seasonal|"
+    r"contract(?:or|[- ]to[- ]hire)?|post[- ]?doc(?:toral)?|fellowship|returnship|volunteer)\b"
+    r"|\bfixed[- ]term\b", re.I
 )
-ADJACENT = re.compile(
-    r"\b(?:quant(?:itative)?|algorithmic trading|systematic trading|trading analyst|"
-    r"trader|trading|financial engineering|market microstructure)\b", re.I
+FULL_TIME = re.compile(r"\b(?:full[- ]?time|permanent|regular)\b", re.I)
+EMPLOYMENT_LABEL = re.compile(r"^(?:employment|job|position) type\s*:\s*(.+)$", re.I)
+EARLY_CAREER = (
+    r"(?:new (?:college )?grad(?:uate)?s?|(?:university|college) grad(?:uate)?s?|"
+    r"early[- ]career|entry[- ]level|campus hire)"
+)
+YEAR_CONTEXT = (
+    rf"(?:class of|graduat(?:e|ion|ing)(?:\s+(?:in|by))?|{EARLY_CAREER}|"
+    r"start(?:s|ing)?(?:\s+(?:in|on|date|by))?)"
+)
+SEASON_OR_MONTH = (
+    r"(?:spring|summer|fall|autumn|winter|jan\w*|feb\w*|mar\w*|apr\w*|may|"
+    r"jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)"
+)
+COHORT = re.compile(
+    rf"\b{YEAR_CONTEXT}\s*[-–:/,(]*\s*(?:{SEASON_OR_MONTH}\s+)?(20\d{{2}})"
+    rf"(?:\s*(?:[-–/]|to|or|and)\s*(20\d{{2}}))?\b|"
+    rf"\b(20\d{{2}})\s*[-–:]?\s*(?:{SEASON_OR_MONTH}\s+)?{YEAR_CONTEXT}\b", re.I
+)
+SOFTWARE = re.compile(
+    r"\b(?:software (?:engineer\w*|developer|development)|SWE|"
+    r"(?:backend|back[- ]end|frontend|front[- ]end|full[- ]stack|platform|infrastructure|"
+    r"site reliability|cloud|AI|ML|machine learning|data|research|forward deployed|"
+    r"security|integration) (?:software )?engineer\w*|"
+    r"(?:backend|frontend|full[- ]stack|fullstack|application|web) developer|"
+    r"DevOps engineer|data scientis\w*|member of technical staff)\b", re.I
+)
+DRY_LAB = re.compile(
+    r"\b(?:bio[- ]?informatic\w*|chem(?:o)?informatic\w*|pharmacometric\w*|"
+    r"computational (?:biolog\w*|chem\w*|genom\w*|scientist|research|medicine)|"
+    r"biostatistic\w*|statistical programm\w*|"
+    r"(?:clinical|biomedical|health(?:care)?|medical|research|genom\w*|omics|scientific) "
+    r"(?:data|informatics|analyst|software|computing)|"
+    r"clinical (?:science|scientist)|(?:clinical|pharmaco) epidemiolog\w*|"
+    r"real[- ]world evidence|health economics|quantitative systems pharmacology|"
+    r"dry[- ]lab|(?:genomics|omics) (?:analyst|scientist)|scientific programmer)\b", re.I
+)
+DOMAIN = re.compile(
+    r"\b(?:biotech\w*|biopharma\w*|pharma\w*|health[- ]?tech|health[- ]?care|"
+    r"life sciences|clinical (?:trials?|data)|drug discovery|genomics|diagnostics|"
+    r"medical (?:devices?|data)|digital health)\b", re.I
+)
+RELATED_TITLE = re.compile(
+    r"\b(?:scientist|research (?:associate|analyst|engineer)|data analyst|"
+    r"analytics engineer|analyst,? (?:data|informatics)|programmer|modeling|"
+    r"health informatics|informatics specialist|data integration)\b", re.I
+)
+COMPUTATIONAL_WORK = re.compile(
+    r"\b(?:bioinformatics|computational biology|statistical (?:analysis|modeling|programming)|"
+    r"data (?:analysis|science|engineering|pipelines?|integration)|"
+    r"machine learning|health informatics|scientific computing|quantitative modeling)\b", re.I
+)
+WET_LAB = re.compile(
+    r"\b(?:wet[- ]lab|bench scientist|maintain cell cultures|perform (?:assays|cell culture)|"
+    r"conduct (?:wet[- ]lab|in vitro) experiments)\b", re.I
 )
 SECTION = re.compile(
     r"^(?:responsibilities|requirements|qualifications|what you(?:'ll| will) (?:do|bring)|"
@@ -64,14 +119,13 @@ class Job:
     location: str
     url: str
     description: str
-    priority: int
     job_hash: str
     url_hash: str
     posted_at: str | None = None
-
-    @property
-    def is_quant(self):
-        return bool(re.search(r"\bquant(?:itative)?\b", self.title, re.I) or self.priority == 1)
+    role: str = "Software engineering"
+    target_year_stated: bool = False
+    full_time_stated: bool = False
+    followed: bool = False
 
 
 def canonical_url(value):
@@ -98,10 +152,10 @@ def lines(markup):
     return [" ".join(line.split()) for line in soup.get_text().splitlines() if line.strip()]
 
 
-def compact(markup):
+def compact(description_lines):
     selected = []
     active = False
-    for line in lines(markup):
+    for line in description_lines:
         if SECTION.fullmatch(line):
             active = True
         elif BOILERPLATE.match(line):
@@ -134,27 +188,55 @@ def posting_date(value):
         return None
 
 
-def make_job(title, company, location, url, markup, posted_at=None, *, us_remote=False, season=""):
-    role = CORE.search(title)
-    if not INTERN.search(title) or not (role or ADJACENT.search(title)):
+def role_family(title, context, domain):
+    if DRY_LAB.search(title):
+        return "Life sciences / healthtech"
+    if SOFTWARE.search(title):
+        return "Life sciences / healthtech" if DOMAIN.search(domain) else "Software engineering"
+    if (RELATED_TITLE.search(title) and DOMAIN.search(domain + " " + context)
+            and COMPUTATIONAL_WORK.search(context) and not WET_LAB.search(context)):
+        return "Life sciences / healthtech"
+    return None
+
+
+def make_job(title, company, location, url, markup, posted_at=None, employment="", *,
+             us_remote=False, season="", domain="", followed=False, full_time_feed=False):
+    employment = str(employment or "").strip()
+    if (NON_PERMANENT.search(title) or NON_PERMANENT.search(employment)
+            or employment.lower() in {"parttime", "internship", "fixedterm", "fixed-term"}):
         return None
     if not (US.search(location) or US_STATE.search(location) or any(
             US_CITIES.search(item.strip()) for item in location.split(";")) or
             (us_remote and location.strip().lower() in {"remote", "remote - us"})):
         return None
-    if re.search(r"\b(?:summer[\s,-]+(?:of\s+)?20(?!27)\d\d|20(?!27)\d\d[\s,-]+summer)\b",
-                 title, re.I):
+
+    if not any(pattern.search(title) for pattern in (DRY_LAB, SOFTWARE, RELATED_TITLE)):
         return None
-    if not SUMMER.search(f"{title}\n{season}\n" + "\n".join(lines(markup))):
+    description_lines = lines(markup or "")
+    context = "\n".join(description_lines)
+    role = role_family(title, context, domain)
+    if role is None:
         return None
+
+    labeled_employment = [match[1] for line in description_lines
+                          if (match := EMPLOYMENT_LABEL.match(line))]
+    if any(NON_PERMANENT.search(value) for value in labeled_employment):
+        return None
+    full_time = bool(full_time_feed or any(FULL_TIME.search(value) for value in
+                                         [employment, title, *labeled_employment]))
+    # The current year in a copyright notice or a past milestone is not a start date.
+    title_years = set(re.findall(r"\b20[2-3]\d\b", title))
+    cohort_years = title_years or {year for match in COHORT.findall(context) for year in match if year}
+    if cohort_years and TARGET_YEAR not in cohort_years:
+        return None
+    target_year = TARGET_YEAR in cohort_years or bool(re.search(r"\b2027\b", season))
     url = canonical_url(url)
-    identity_title = SUMMER.sub("", title)
     identity = "|".join(
         " ".join(re.findall(r"\w+", value.lower()))
-        for value in (company, identity_title, location)
+        for value in (company, title, location)
     )
-    return Job(title, company, location, url, compact(markup), 0 if role else 1,
-               digest(identity), digest(url), posting_date(posted_at))
+    return Job(title, company, location, url, compact(description_lines),
+               digest(identity), digest(url), posting_date(posted_at), role, target_year, full_time, followed)
 
 
 def greenhouse_boards(text, run_number):
@@ -192,23 +274,46 @@ def records(feed):
                     feed["season"] in (item.get("terms") or [])):
                 yield (item["title"], item["company_name"], "; ".join(item["locations"]),
                        item["url"], "", item.get("date_posted"))
+    elif kind == "fulltime_new_grad":
+        for item in payload["jobs"]:
+            if item.get("listingUrl"):
+                yield (item["title"], item["company"], item["location"], item["listingUrl"],
+                       "", item.get("posted"), "Full-time")
     elif kind == "greenhouse":
         for item in payload["jobs"]:
-            yield item["title"], feed["company"], item["location"]["name"], item["absolute_url"], item.get("content", ""), item.get("first_published")
+            if "internal_job_id" in item and item["internal_job_id"] is None:
+                continue
+            employment = next(
+                (field.get("value") for field in item.get("metadata") or []
+                 if str(field.get("name", "")).casefold() in {"employment type", "job type", "position type"}),
+                "",
+            )
+            yield (item["title"], feed["company"], item["location"]["name"], item["absolute_url"],
+                   item.get("content", ""), item.get("first_published"), employment)
     elif kind == "lever":
         for item in payload:
             jd = item.get("description", "") + "".join(
                 "<h3>" + section["text"] + "</h3>" + section["content"]
                 for section in item.get("lists", []) if section.get("text")
             )
-            yield item["text"], feed["company"], item["categories"].get("location", ""), item["applyUrl"], jd, item.get("publishedAt")
+            categories = item["categories"]
+            locations = [categories.get("location", ""), *(categories.get("allLocations") or [])]
+            yield (item["text"], feed["company"], "; ".join(dict.fromkeys(filter(None, locations))),
+                   item["applyUrl"], jd, item.get("publishedAt"), categories.get("commitment"))
     elif kind == "ashby":
         for item in payload["jobs"]:
             if item.get("isListed", True):
-                yield item["title"], feed["company"], item["location"], item["applyUrl"], item.get("descriptionHtml", ""), item.get("publishedAt")
+                locations = []
+                for entry in [item, *(item.get("secondaryLocations") or [])]:
+                    address = (entry.get("address") or {}).get("postalAddress") or {}
+                    locations.append(", ".join(filter(None, (entry.get("location"), address.get("addressCountry")))))
+                yield (item["title"], feed["company"], "; ".join(dict.fromkeys(filter(None, locations))),
+                       item["applyUrl"], item.get("descriptionHtml", ""), item.get("publishedAt"),
+                       item.get("employmentType"))
     elif kind == "curated":
         for item in payload:
-            yield item["title"], item["company"], item["location"], item["apply_url"], item.get("description", ""), item.get("posted_at")
+            yield (item["title"], item["company"], item["location"], item["apply_url"],
+                   item.get("description", ""), item.get("posted_at"), item.get("employment_type"))
     else:
         raise ValueError("Unknown feed type")
 
@@ -232,7 +337,9 @@ def ingest(feeds, seen, limit):
                     for record in records(source):
                         try:
                             job = make_job(*record, us_remote=source.get("us_remote", False),
-                                           season=source.get("season", ""))
+                                           season=source.get("season", ""),
+                                           domain=source.get("domain", ""), followed=source.get("followed", False),
+                                           full_time_feed=source.get("full_time", False))
                         except (ValueError, TypeError, AttributeError):
                             errors += 1
                             continue
@@ -264,6 +371,8 @@ def select_new(jobs, seen, limit):
               if value["status"] in {"draft_ready", "skipped", "reviewed", "submitted"}}
     candidates = sorted(jobs, key=lambda item: (not item.description, item.company.casefold(), item.title, item.url))
     candidates.sort(key=lambda item: item.posted_at or "", reverse=True)
+    candidates.sort(key=lambda item: (not item.followed, not item.target_year_stated,
+                                      not item.full_time_stated))
     for job in candidates:
         if job.url_hash in urls or job.job_hash in hashes:
             continue

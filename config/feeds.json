@@ -1,8 +1,57 @@
 [
   {
-    "type": "simplify",
-    "url": "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
-    "season": "Summer 2027"
+    "type": "ashby",
+    "board": "tamarindbio",
+    "company": "Tamarind Bio",
+    "domain": "biotech",
+    "followed": true
+  },
+  {
+    "type": "ashby",
+    "board": "valthos",
+    "company": "Valthos",
+    "domain": "biotech",
+    "followed": true
+  },
+  {
+    "type": "greenhouse",
+    "board": "recursionpharmaceuticals",
+    "company": "Recursion",
+    "domain": "biotech"
+  },
+  {
+    "type": "ashby",
+    "board": "proxima",
+    "company": "Proxima",
+    "domain": "biopharma"
+  },
+  {
+    "type": "ashby",
+    "board": "owkin",
+    "company": "Owkin",
+    "domain": "biotech"
+  },
+  {
+    "type": "ashby",
+    "board": "valiussciences",
+    "company": "Valius Sciences",
+    "domain": "biotech"
+  },
+  {
+    "type": "ashby",
+    "board": "tennr",
+    "company": "Tennr",
+    "domain": "healthtech"
+  },
+  {
+    "type": "greenhouse",
+    "board": "technical",
+    "company": "Flatiron Health",
+    "domain": "healthtech"
+  },
+  {
+    "type": "fulltime_new_grad",
+    "url": "https://raw.githubusercontent.com/ApplyGuy/2027-New-Grad-Jobs/main/data/new-grad-jobs.json"
   },
   {
     "type": "greenhouse_directory",

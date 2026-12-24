@@ -1,7 +1,7 @@
-# AGENTS.md — Summer 2027 SWE / Quant Job Assistant
+# AGENTS.md — 2027 full-time Job Assistant
 
 ## Mission
-Discover new US Summer 2027 Software Engineering, Quantitative Researcher, Quant Developer, and quant-adjacent internships, tailor a base resume using the exported skill, **pre-fill application forms without submitting**, verify outputs, and notify the user for manual review and submission.
+Discover new U.S. full-time software engineering, biotech, biopharma, healthtech, bioinformatics, and other dry-lab roles for 2027, tailor a base resume using the exported skill, **pre-fill application forms without submitting**, verify outputs, and notify the user for manual review and submission.
 
 ## Non-Negotiable Safety Rules
 - **NEVER click Submit, Apply Now (final step), or e-sign.** Stop at the pre-submit review state and capture a screenshot + application URL.
@@ -10,12 +10,12 @@ Discover new US Summer 2027 Software Engineering, Quantitative Researcher, Quant
 
 ## Architecture & Roles
 1. **Ingestor (Deterministic, 0 LLM tokens)**
-   - Fetch ATS/board feeds (Greenhouse, Lever, Ashby, curated Summer 2027 repos/RSS).
-   - Filter: US locations, Summer 2027 intern/co-op, SWE/Quant/Quant-adjacent keywords.
+   - Fetch ATS/board feeds (Greenhouse, Lever, Ashby, curated full-time new-grad feeds and RSS).
+   - Filter: U.S. locations and targeted role families. Reject internships and other temporary work.
    - Deduplicate by canonical `apply_url` + `job_hash` against `state/seen_jobs.sqlite` (or JSON).
 2. **Orchestrator**
    - Enforce per-run caps: `MAX_NEW_JOBS_PER_RUN=5`, `MAX_LLM_CALLS_PER_RUN=15`, `RUN_TIMEOUT_SEC=420`.
-   - Route jobs in priority order (Quant/SWE core first).
+   - Route jobs in priority order (followed employers, explicit 2027 signals, then verified full-time status).
 3. **Tailor Worker**
    - Load `skills/resume_tailor_skill.md` (exported from ChatGPT) + `resume/base_resume.md`.
    - Output **patch operations only** (JSON diff of bullet replacements/reordering), never full-file rewrites when avoidable.

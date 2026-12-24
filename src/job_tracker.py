@@ -35,12 +35,12 @@ def listing_identity(company, title, location, url):
 
 def select_untracked(jobs, current, since):
     cutoff = posting_date(since)
-    if cutoff is None:
+    if since and cutoff is None:
         raise ValueError("Job tracker cutoff must be a posting timestamp")
     known_jobs, known_urls = tracker_identities(current)
     selected = []
     for job in jobs:
-        if not job.posted_at or job.posted_at <= cutoff:
+        if cutoff and (not job.posted_at or job.posted_at <= cutoff):
             continue
         job_id, url_id = listing_identity(job.company, job.title, job.location, job.url)
         if job_id not in known_jobs and url_id not in known_urls:
@@ -67,8 +67,16 @@ def merge(current, listings):
         posted = posting_date(listing.get("posted_at"))
         display_date = posted[:10] if posted else "Posting date unavailable"
         date_marker = f" <!-- posted:{posted} -->" if posted else ""
+        details = []
+        if "target_year_stated" in listing:
+            details.append("2027 stated" if listing["target_year_stated"] else "Start year unstated")
+        if "full_time_stated" in listing:
+            details.append("Full-time" if listing["full_time_stated"] else "Verify full-time")
+        if listing.get("followed"):
+            details.append("Followed company")
+        note = " — " + " · ".join(details) if details else ""
         lines.append(f"- [ ] {display_date} · {label} · [Apply]({target}) "
-                     f"<!-- job:{job_id} url:{url_id} -->{date_marker}")
+                     f"<!-- job:{job_id} url:{url_id} -->{date_marker}{note}")
         known_jobs.add(job_id)
         known_urls.add(url_id)
 

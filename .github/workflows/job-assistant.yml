@@ -27,7 +27,7 @@ jobs:
       GOOGLE_DOC_ID: ${{ vars.GOOGLE_DOC_ID }}
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
       GOOGLE_OAUTH_TOKEN_JSON: ${{ secrets.GOOGLE_OAUTH_TOKEN_JSON }}
-      QUANT_BASE_RESUME: ${{ secrets.QUANT_BASE_RESUME }}
+      LIFE_SCIENCES_BASE_RESUME: ${{ secrets.LIFE_SCIENCES_BASE_RESUME }}
       LOCAL_BASE_RESUME: ${{ secrets.LOCAL_BASE_RESUME }}
       MASTER_FACTS_JSON: ${{ secrets.MASTER_FACTS_JSON }}
       JOB_PROFILE_JSON: ${{ secrets.JOB_PROFILE_JSON }}
@@ -63,15 +63,15 @@ jobs:
         env:
           JOB_TRACKER_ENABLED: ${{ github.event.repository.private }}
           JOB_TRACKER_PATH: tracker-snapshot/JOB_TRACKER.md
-          JOB_TRACKER_SINCE: "2026-12-23T16:08:16+00:00"
+          JOB_TRACKER_SINCE: ${{ vars.JOB_TRACKER_SINCE }}
         run: |
           if [ -n "$LOCAL_BASE_RESUME" ]; then
             printf '%s\n' "$LOCAL_BASE_RESUME" > resume/base_resume.local.md
           fi
-          if [ -n "$QUANT_BASE_RESUME" ]; then
-            printf '%s\n' "$QUANT_BASE_RESUME" > resume/quant_resume.local.md
+          if [ -n "$LIFE_SCIENCES_BASE_RESUME" ]; then
+            printf '%s\n' "$LIFE_SCIENCES_BASE_RESUME" > resume/life_sciences_resume.local.md
           fi
-          if [ -n "$LOCAL_BASE_RESUME" ] || [ -n "$GOOGLE_DOC_ID" ] || [ -n "$QUANT_BASE_RESUME" ]; then
+          if [ -n "$LOCAL_BASE_RESUME" ] || [ -n "$GOOGLE_DOC_ID" ] || [ -n "$LIFE_SCIENCES_BASE_RESUME" ]; then
             python src/orchestrator.py
           else
             python src/orchestrator.py --links-only

@@ -34,7 +34,7 @@ URL = "https://example.test/apply"
 
 
 def sample():
-    return ingest.make_job("Summer 2027 Software Engineering Intern", "Example",
+    return ingest.make_job("2027 Software Engineer, New Grad", "Example",
                            "Boston, MA", URL, JD)
 
 
@@ -55,9 +55,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(job.description, "Python")
         self.assertEqual(ingest.canonical_url(URL + "/?utm_term=ad"), URL)
         self.assertIsNone(ingest.make_job(job.title, job.company, "London, UK", URL, JD))
-        self.assertIsNone(ingest.make_job("Summer 2026 Quant Developer Intern", job.company,
+        self.assertIsNone(ingest.make_job("2026 Software Engineer, New Grad", job.company,
                                          job.location, URL, JD))
-        self.assertIsNone(ingest.make_job("Summer 2027 Sales Intern", job.company, job.location, URL, JD))
+        self.assertIsNone(ingest.make_job("Summer 2027 Software Engineer Intern", job.company,
+                                         job.location, URL, JD))
+        self.assertIsNone(ingest.make_job("Quant Researcher", job.company, job.location, URL, JD))
         records = [(job.title, job.company, job.location, URL + "?utm_source=a", JD)] * 3
         with patch.object(ingest, "records", return_value=records):
             selected, errors = ingest.ingest([{}], {}, 5)
@@ -102,21 +104,22 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([item["board"] for item in second[:3]], ["board64", "board65", "board00"])
         self.assertEqual(len({item["board"] for item in first + second}), 66)
 
-    def test_curated_feed_uses_only_active_target_season(self):
-        item = {"title": "Software Engineer Intern", "company_name": "Example",
-                "locations": ["NYC", "London, UK"], "url": URL, "is_visible": True,
-                "active": True, "terms": ["Summer 2027"]}
+    def test_fulltime_new_grad_uses_employer_link(self):
+        item = {"title": "New College Grad 2027 Software Engineer", "company": "Example",
+                "location": "NYC", "listingUrl": URL, "url": "https://aggregator.test/redirect"}
         with patch.object(ingest.requests, "get") as get:
-            get.return_value.json.return_value = [
-                item, {**item, "active": False}, {**item, "terms": ["Summer 2026"]},
-            ]
-            jobs, errors = ingest.ingest([{"type": "simplify", "season": "Summer 2027",
-                                           "url": URL}], {}, None)
+            get.return_value.json.return_value = {"jobs": [
+                item, {**item, "listingUrl": ""},
+                {**item, "title": "New College Grad 2026 Software Engineer"},
+            ]}
+            jobs, errors = ingest.ingest([{"type": "fulltime_new_grad", "url": URL}], {}, None)
         self.assertEqual((len(jobs), errors), (1, 0))
         self.assertEqual(jobs[0].url, URL)
+        self.assertTrue(jobs[0].target_year_stated)
+        self.assertTrue(jobs[0].full_time_stated)
 
     def test_links_only_reports_all_matches_and_remembers_them(self):
-        fixture = [(f"Summer 2027 Software Engineering Intern {i}", f"Example {i}",
+        fixture = [(f"2027 Software Engineer, New Grad {i}", f"Example {i}",
                     "Boston, MA", URL + f"/{i}", JD) for i in range(7)]
         summary_file = self.directory / "summary.md"
         state = self.directory / "state.json"
@@ -155,12 +158,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_listing_order_uses_posted_date_with_undated_last(self):
         records = [
-            ("Summer 2027 Software Intern", "Aardvark", "Boston, MA", URL + "/a", JD, "2026-04-01"),
-            ("Summer 2027 Software Engineer Intern", "Zebra", "Boston, MA", URL + "/z", JD, "2026-05-01"),
-            ("Summer 2027 Quant Research Intern", "Beta", "Boston, MA", URL + "/b", JD, None),
+            ("Software Engineer", "Aardvark", "Boston, MA", URL + "/a", JD, "2026-04-01"),
+            ("Software Engineer", "Zebra", "Boston, MA", URL + "/z", JD, "2026-05-01"),
+            ("Computational Biologist", "Beta", "Boston, MA", URL + "/b", JD, None),
         ]
-        records[0] = (records[0][0].replace("Software Intern", "Software Engineer Intern"),
-                      *records[0][1:])
         with patch.object(ingest, "records", return_value=records):
             jobs, errors = ingest.ingest([{}], {}, None)
         self.assertEqual([job.company for job in jobs], ["Zebra", "Aardvark", "Beta"])
@@ -175,7 +176,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_incremental_tracker_excludes_known_undated_and_pre_cutoff_jobs(self):
         def job(company, date):
-            return ingest.make_job("Summer 2027 Software Engineer Intern", company,
+            return ingest.make_job("Software Engineer", company,
                                    "Boston, MA", URL + "/" + company, JD, date)
 
         known = job("Known", "2027-01-12")
@@ -296,20 +297,17 @@ class PipelineTests(unittest.TestCase):
                 self.assertNotIn("private-value", str(caught.exception))
 
     def test_role_templates_share_call_budget(self):
-        quant_job = ingest.make_job("Summer 2027 Quant Research Intern", "Example",
-                                   "Boston, MA", URL + "/quant", JD)
-        adjacent = ingest.make_job("Summer 2027 Systematic Trading Intern", "Example",
-                                   "Boston, MA", URL + "/trading", JD)
-        self.assertTrue(quant_job.is_quant)
-        self.assertTrue(adjacent.is_quant)
-        self.assertFalse(sample().is_quant)
+        science_job = ingest.make_job("Computational Biologist", "Example",
+                                      "Boston, MA", URL + "/biotech", JD)
+        self.assertEqual(science_job.role, "Life sciences / healthtech")
+        self.assertEqual(sample().role, "Software engineering")
         args = argparse.Namespace(ingest_only=False, no_sync=True)
         resume_dir = self.directory / "resume"
         resume_dir.mkdir()
         software = resume_dir / "base_resume.md"
-        quant = resume_dir / "quant_resume.local.md"
+        science = resume_dir / "life_sciences_resume.local.md"
         software.write_text(BASE)
-        quant.write_text(BASE.replace("Analyzed a dataset", "Backtested a strategy"))
+        science.write_text(BASE.replace("Analyzed a dataset", "Analyzed clinical data"))
         used = []
 
         def model_run(worker, job):
@@ -321,11 +319,11 @@ class PipelineTests(unittest.TestCase):
         with patch.object(orchestrator, "ROOT", self.directory), \
                 patch.object(orchestrator, "private_path", return_value=software), \
                 patch.object(orchestrator, "input_json", side_effect=[[{}], FACTS, {"fields": {}, "portals": {}}]), \
-                patch.object(orchestrator, "ingest", return_value=([sample(), quant_job], 0)), \
+                patch.object(orchestrator, "ingest", return_value=([sample(), science_job], 0)), \
                 patch.dict(os.environ, {"MAX_LLM_CALLS_PER_RUN": "1", "RESUME_TAILOR_SKILL": "test"}), \
                 patch.object(Tailor, "run", model_run):
             summary = orchestrator.run(args, self.directory / "state.json")
-        self.assertEqual(used, [(software.read_text(), 1), (quant.read_text(), 0)])
+        self.assertEqual(used, [(software.read_text(), 1), (science.read_text(), 0)])
         self.assertEqual(summary["llm_calls"], 1)
 
     def test_browser_pipeline_and_notification(self):
