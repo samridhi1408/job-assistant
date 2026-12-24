@@ -3,12 +3,13 @@ import json
 import re
 import subprocess
 import tempfile
+from itertools import combinations
 from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZipFile
 
 from common import ROOT, read, write
-from ingest import canonical_url, digest, posting_date
+from ingest import canonical_url, digest, entry_level, posting_date
 
 TRACKER = ROOT / "JOB_TRACKER.local.md"
 HEADER = """# Job tracker
@@ -21,6 +22,9 @@ applying. Keep checked rows in this file to preserve your application history.
 POSTED = re.compile(r"<!-- posted:([^>]+) -->")
 FIELD_SEPARATOR = " · "
 FIELD_SEPARATOR_ENTITY = " &#183; "
+ENTRY_LEVEL_MARKER = "<!-- entry-level-full-time -->"
+ARCHIVE_HEADING = "## Archived listings"
+ROW = re.compile(r"^- \[([ xX])\] (.*?) · \[Apply\]\((https://[^ )]+)\) ")
 IDENTITY = re.compile(r"<!-- job:([a-f0-9]{64}) url:([a-f0-9]{64}) -->")
 
 
@@ -35,11 +39,70 @@ def listing_identity(company, title, location, url):
     return job_id, digest(canonical_url(url))
 
 
+def listing_fields(label, url, job_id):
+    # The first separator always follows the tracker-generated date label.
+    _, _, description = label.partition(FIELD_SEPARATOR)
+    parts = [
+        re.sub(r"\\([\\*_{}\[\]()<>!#&])", r"\1",
+               part.replace(FIELD_SEPARATOR_ENTITY, FIELD_SEPARATOR))
+        for part in description.split(FIELD_SEPARATOR)
+    ]
+    if len(parts) == 3:
+        return parts
+
+    # Older rows also used the separator inside field values. The existing
+    # listing identity lets us verify where those fields originally ended.
+    for company_end, role_end in combinations(range(1, len(parts)), 2):
+        fields = tuple(
+            FIELD_SEPARATOR.join(group)
+            for group in (parts[:company_end], parts[company_end:role_end], parts[role_end:])
+        )
+        if listing_identity(*fields, url)[0] == job_id:
+            return fields
+    raise ValueError("Could not determine the company, role, and location")
+
+
+def active_row(line):
+    identity = IDENTITY.search(line)
+    match = ROW.match(line)
+    if not identity or not match:
+        return False
+    note = line[identity.end():]
+    verified = ENTRY_LEVEL_MARKER in note
+    if not verified and not re.search(r"(?: — | · )Full-time(?: · |$)", note):
+        return False
+    try:
+        title = listing_fields(match[2], match[3], identity[1])[1]
+    except ValueError:
+        return False
+    return entry_level(title, source_entry_level=verified)
+
+
+def tracker_sections(current):
+    prefix, heading, body = (current or HEADER).partition("## Listings\n")
+    if not heading:
+        raise ValueError("Tracker heading is missing")
+    active, archive = [], []
+    archived = False
+    for line in body.splitlines():
+        if line == ARCHIVE_HEADING:
+            archived = True
+            continue
+        if not line.strip():
+            continue
+        if archived or (IDENTITY.search(line) and not active_row(line)):
+            archive.append(line)
+        else:
+            active.append(line)
+    return prefix + heading, active, archive
+
+
 def select_untracked(jobs, current, since):
     cutoff = posting_date(since)
     if since and cutoff is None:
         raise ValueError("Job tracker cutoff must be a posting timestamp")
-    known_jobs, known_urls = tracker_identities(current)
+    _, active, _ = tracker_sections(current)
+    known_jobs, known_urls = tracker_identities("\n".join(active))
     selected = []
     for job in jobs:
         if cutoff and (not job.posted_at or job.posted_at <= cutoff):
@@ -53,16 +116,44 @@ def select_untracked(jobs, current, since):
 
 
 def merge(current, listings):
-    known_jobs, known_urls = tracker_identities(current)
+    prefix, lines, archive = tracker_sections(current)
+    new_jobs, new_urls = tracker_identities("\n".join(lines))
+    archive_by_job, archive_by_url = {}, {}
+    for line in archive:
+        if match := IDENTITY.search(line):
+            archive_by_job[match[1]] = line
+            archive_by_url[match[2]] = line
 
-    lines = []
+    promoted = set()
+    added = 0
     for listing in listings:
         url = canonical_url(listing["url"])
         fields = ("company", "title", "location")
         parts = [" ".join(listing[key].split()) for key in fields]
         job_id, url_id = listing_identity(*parts, url)
-        if job_id in known_jobs or url_id in known_urls:
+        if job_id in new_jobs or url_id in new_urls:
             continue
+        eligible = bool(
+            (listing.get("entry_level_full_time") or listing.get("full_time_stated")) and
+            entry_level(listing["title"], source_entry_level=bool(listing.get("entry_level_full_time")))
+        )
+        previous = archive_by_job.get(job_id) or archive_by_url.get(url_id)
+        checked = " "
+        if previous:
+            if not eligible or previous in promoted:
+                continue
+            # Promote the same record in place, retaining its original notes.
+            if IDENTITY.search(previous).groups() == (job_id, url_id):
+                promoted_line = previous.replace(" · Verify full-time", " · Full-time", 1)
+                lines.append(promoted_line + " " + ENTRY_LEVEL_MARKER)
+                promoted.add(previous)
+                new_jobs.add(job_id)
+                new_urls.add(url_id)
+                continue
+            # A posting can change its title or URL. Preserve the historical
+            # row and use the new verified listing for the active view.
+            if previous.startswith(("- [x]", "- [X]")):
+                checked = "x"
         escaped = [
             re.sub(r'([\\*_{}\[\]()<>!#&])', r'\\\1', part)
             .replace(FIELD_SEPARATOR, FIELD_SEPARATOR_ENTITY)
@@ -81,22 +172,20 @@ def merge(current, listings):
         if listing.get("followed"):
             details.append("Followed company")
         note = " — " + " · ".join(details) if details else ""
-        lines.append(f"- [ ] {display_date} · {label} · [Apply]({target}) "
-                     f"<!-- job:{job_id} url:{url_id} -->{date_marker}{note}")
-        known_jobs.add(job_id)
-        known_urls.add(url_id)
+        marker = " " + ENTRY_LEVEL_MARKER if eligible else ""
+        line = (f"- [{checked}] {display_date} · {label} · [Apply]({target}) "
+                f"<!-- job:{job_id} url:{url_id} -->{date_marker}{note}{marker}")
+        (lines if eligible else archive).append(line)
+        new_jobs.add(job_id)
+        new_urls.add(url_id)
+        added += 1
 
-    current = current or HEADER
-    if not lines:
-        return current, 0
-    prefix, heading, previous = current.partition("## Listings\n")
-    if not heading:
-        raise ValueError("Tracker heading is missing")
-    rows = previous.strip("\n").splitlines() if previous.strip("\n") else []
-    added = len(lines)
-    lines.extend(rows)
-    lines.sort(key=lambda line: match[1] if (match := POSTED.search(line)) else "", reverse=True)
-    updated = prefix + heading + "\n" + "\n".join(lines) + "\n"
+    archive = [line for line in archive if line not in promoted]
+    for section in (lines, archive):
+        section.sort(key=lambda line: match[1] if (match := POSTED.search(line)) else "", reverse=True)
+    updated = prefix + "\n" + "\n".join(lines) + "\n"
+    if archive:
+        updated += "\n" + ARCHIVE_HEADING + "\n\n" + "\n".join(archive) + "\n"
     return updated, added
 
 

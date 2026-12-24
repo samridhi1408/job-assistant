@@ -1,7 +1,7 @@
 # AGENTS.md — 2027 full-time Job Assistant
 
 ## Mission
-Discover new U.S. full-time software engineering, biotech, biopharma, healthtech, bioinformatics, and other dry-lab roles for 2027, tailor a base resume using the exported skill, **pre-fill application forms without submitting**, verify outputs, and notify the user for manual review and submission.
+Discover new U.S. entry-level full-time software engineering, biotech, biopharma, healthtech, bioinformatics, and other dry-lab roles for 2027, tailor a base resume using the exported skill, **pre-fill application forms without submitting**, verify outputs, and notify the user for manual review and submission.
 
 ## Non-Negotiable Safety Rules
 - **NEVER click Submit, Apply Now (final step), or e-sign.** Stop at the pre-submit review state and capture a screenshot + application URL.
@@ -11,7 +11,7 @@ Discover new U.S. full-time software engineering, biotech, biopharma, healthtech
 ## Architecture & Roles
 1. **Ingestor (Deterministic, 0 LLM tokens)**
    - Fetch ATS/board feeds (Greenhouse, Lever, Ashby, curated full-time new-grad feeds and RSS).
-   - Filter: U.S. locations and targeted role families. Reject internships and other temporary work.
+   - Filter: U.S. locations, entry-level seniority, verified full-time employment and targeted role families. Reject internships, other temporary work, and senior or mid-level roles.
    - Deduplicate by canonical `apply_url` + `job_hash` against `state/seen_jobs.sqlite` (or JSON).
 2. **Orchestrator**
    - Enforce per-run caps: `MAX_NEW_JOBS_PER_RUN=5`, `MAX_LLM_CALLS_PER_RUN=15`, `RUN_TIMEOUT_SEC=420`.

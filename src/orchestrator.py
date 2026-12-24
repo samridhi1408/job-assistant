@@ -45,7 +45,7 @@ def listing_data(job):
     return {"company": job.company, "title": job.title, "location": job.location,
             "url": job.url, "posted_at": job.posted_at, "role": job.role,
             "target_year_stated": job.target_year_stated, "full_time_stated": job.full_time_stated,
-            "followed": job.followed}
+            "followed": job.followed, "entry_level_full_time": True}
 
 
 def report_matches(jobs):
@@ -99,8 +99,7 @@ def run(args, state_path):
         scanned, feed_errors = ingest(feeds, {}, None)
         scanned = select_untracked(scanned, snapshot, os.getenv("JOB_TRACKER_SINCE"))
         tracker_input = [listing_data(job) for job in scanned]
-        if tracker_input:
-            write(ROOT / "artifacts/tracker-input.json", dump(tracker_input))
+        write(ROOT / "artifacts/tracker-input.json", dump(tracker_input))
         jobs = select_new(scanned, seen_for_ingest, None)
     else:
         jobs, feed_errors = ingest(feeds, seen_for_ingest, jobs_cap if args.ingest_only else None)

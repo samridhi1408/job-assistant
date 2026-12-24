@@ -47,8 +47,29 @@ NON_PERMANENT = re.compile(
 FULL_TIME = re.compile(r"\b(?:full[- ]?time|permanent|regular)\b", re.I)
 EMPLOYMENT_LABEL = re.compile(r"^(?:employment|job|position) type\s*:\s*(.+)$", re.I)
 EARLY_CAREER = (
-    r"(?:new (?:college )?grad(?:uate)?s?|(?:university|college) grad(?:uate)?s?|"
-    r"early[- ]career|entry[- ]level|campus hire)"
+    r"(?:new (?:college )?grad(?:uate)?s?|(?:university|college|recent) grad(?:uate)?s?|"
+    r"early[- ]career|entry[- ]level|campus hire|graduate (?:program|programme))"
+)
+ENTRY_TITLE = re.compile(
+    rf"\b(?:{EARLY_CAREER}|junior|jr\.?|associate|trainee)\b|"
+    r"\b(?:engineer|scientist|developer|analyst|programmer|biologist|bioinformatician|"
+    r"specialist|researcher|biostatistician|pharmacometrician|informaticist)\s*[-,:]?\s*(?:I|1)\b", re.I
+)
+SENIOR_TITLE = re.compile(
+    r"\b(?:senior|sr\.?|staff|principal|lead|manager|director|head|chief|architect|"
+    r"distinguished|founding|vp|vice president|expert)\b|"
+    r"\b(?:engineer|scientist|developer|analyst|programmer|biologist|bioinformatician|"
+    r"specialist|researcher|associate|biostatistician|pharmacometrician|informaticist)\s*[-,:]?\s*(?:II|III|IV|V|VI|[2-9]|[1-9]\d)\b", re.I
+)
+EXPERIENCE = re.compile(
+    r"\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)"
+    r"(?:\s+of)?(?:\s+(?:relevant|professional|industry|work|related|practical|"
+    r"hands[- ]on|postgraduate|research))*\s+experience\b", re.I
+)
+FULL_TIME_STATEMENT = re.compile(
+    r"^(?:full[- ]?time|permanent|regular)(?:\s+employment)?[.!]?$|"
+    r"\b(?:this (?:is|role is|position is)|(?:role|position|employment) is)"
+    r"\s+(?:a |an )?full[- ]?time\b", re.I
 )
 YEAR_CONTEXT = (
     rf"(?:class of|graduat(?:e|ion|ing)(?:\s+(?:in|by))?|{EARLY_CAREER}|"
@@ -199,7 +220,28 @@ def role_family(title, context, domain):
     return None
 
 
-def make_job(title, company, location, url, markup, posted_at=None, employment="", *,
+def entry_level(title, description_lines=(), source_entry_level=False):
+    if NON_PERMANENT.search(title) or SENIOR_TITLE.search(title):
+        return False
+    experience = []
+    preferred_section = False
+    for line in description_lines:
+        if re.match(r"^(?:preferred|nice to have|bonus)(?: qualifications?| skills?| experience)?[:.]?$", line, re.I):
+            preferred_section = True
+        elif SECTION.fullmatch(line):
+            preferred_section = False
+        if preferred_section or re.search(r"\b(?:preferred|a plus|nice to have|bonus)\b", line, re.I):
+            continue
+        experience.extend(int(match[1]) for match in EXPERIENCE.finditer(line))
+    if experience and max(experience) > 2:
+        return False
+    return bool(ENTRY_TITLE.search(title) or source_entry_level or experience
+                or any(re.search(r"\b(?:new grads? (?:are )?welcome|no experience required|"
+                                 r"recent graduates? (?:are )?encouraged)\b", line, re.I)
+                       for line in description_lines))
+
+
+def make_job(title, company, location, url, markup, posted_at=None, employment="", source_entry_level=False, *,
              us_remote=False, season="", domain="", followed=False, full_time_feed=False):
     employment = str(employment or "").strip()
     if (NON_PERMANENT.search(title) or NON_PERMANENT.search(employment)
@@ -215,15 +257,21 @@ def make_job(title, company, location, url, markup, posted_at=None, employment="
     description_lines = lines(markup or "")
     context = "\n".join(description_lines)
     role = role_family(title, context, domain)
-    if role is None:
+    if role is None or not entry_level(title, description_lines, source_entry_level):
         return None
 
     labeled_employment = [match[1] for line in description_lines
                           if (match := EMPLOYMENT_LABEL.match(line))]
+    for index, line in enumerate(description_lines[:-1]):
+        if re.fullmatch(r"(?:employment|job|position) type:?|employment", line, re.I):
+            labeled_employment.append(description_lines[index + 1])
     if any(NON_PERMANENT.search(value) for value in labeled_employment):
         return None
     full_time = bool(full_time_feed or any(FULL_TIME.search(value) for value in
-                                         [employment, title, *labeled_employment]))
+                                         [employment, title, *labeled_employment])
+                     or any(FULL_TIME_STATEMENT.search(line) for line in description_lines))
+    if not full_time:
+        return None
     # The current year in a copyright notice or a past milestone is not a start date.
     title_years = set(re.findall(r"\b20[2-3]\d\b", title))
     cohort_years = title_years or {year for match in COHORT.findall(context) for year in match if year}
@@ -278,7 +326,9 @@ def records(feed):
         for item in payload["jobs"]:
             if item.get("listingUrl"):
                 yield (item["title"], item["company"], item["location"], item["listingUrl"],
-                       "", item.get("posted"), "Full-time")
+                       "", item.get("posted"), "Full-time",
+                       item.get("matchKind") == "entry_level" or
+                       bool(ENTRY_TITLE.search(str(item.get("eligibility", "")))))
     elif kind == "greenhouse":
         for item in payload["jobs"]:
             if "internal_job_id" in item and item["internal_job_id"] is None:

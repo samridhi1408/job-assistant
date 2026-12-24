@@ -29,7 +29,7 @@ VALID_PATCH = {"operations": [
 PROFILE = {"fields": {"first_name": "Sample"}, "portals": {"example.test": {
     "form": "form", "resume": "#resume", "fields": {"first_name": "#first"},
 }}}
-JD = "<nav>Menu</nav><h2>Requirements</h2><p>Python</p><h2>Benefits</h2><p>Extras</p>"
+JD = "<nav>Menu</nav><p>Employment type: Full-time</p><h2>Requirements</h2><p>Python</p><h2>Benefits</h2><p>Extras</p>"
 URL = "https://example.test/apply"
 
 
@@ -158,16 +158,16 @@ class PipelineTests(unittest.TestCase):
 
     def test_listing_order_uses_posted_date_with_undated_last(self):
         records = [
-            ("Software Engineer", "Aardvark", "Boston, MA", URL + "/a", JD, "2026-04-01"),
-            ("Software Engineer", "Zebra", "Boston, MA", URL + "/z", JD, "2026-05-01"),
-            ("Computational Biologist", "Beta", "Boston, MA", URL + "/b", JD, None),
+            ("Software Engineer I", "Aardvark", "Boston, MA", URL + "/a", JD, "2026-04-01"),
+            ("Software Engineer I", "Zebra", "Boston, MA", URL + "/z", JD, "2026-05-01"),
+            ("Computational Biologist I", "Beta", "Boston, MA", URL + "/b", JD, None),
         ]
         with patch.object(ingest, "records", return_value=records):
             jobs, errors = ingest.ingest([{}], {}, None)
         self.assertEqual([job.company for job in jobs], ["Zebra", "Aardvark", "Beta"])
         self.assertEqual(errors, 0)
         rows = [{"company": job.company, "title": job.title, "location": job.location,
-                 "url": job.url, "posted_at": job.posted_at} for job in reversed(jobs)]
+                 "url": job.url, "posted_at": job.posted_at, "entry_level_full_time": True} for job in reversed(jobs)]
         tracker, _ = job_tracker.merge("", rows[:2])
         tracker, _ = job_tracker.merge(tracker.replace("- [ ] ", "- [x] ", 1), rows[2:])
         self.assertLess(tracker.index("Zebra"), tracker.index("Aardvark"))
@@ -176,13 +176,13 @@ class PipelineTests(unittest.TestCase):
 
     def test_incremental_tracker_excludes_known_undated_and_pre_cutoff_jobs(self):
         def job(company, date):
-            return ingest.make_job("Software Engineer", company,
+            return ingest.make_job("Software Engineer I", company,
                                    "Boston, MA", URL + "/" + company, JD, date)
 
         known = job("Known", "2027-01-12")
         recent = job("New", "2027-01-11")
         listing = {"company": known.company, "title": known.title,
-                   "location": known.location, "url": known.url}
+                   "location": known.location, "url": known.url, "entry_level_full_time": True}
         tracker, _ = job_tracker.merge("", [listing])
         snapshot = self.directory / "JOB_TRACKER.md"
         snapshot.write_text(tracker)
@@ -200,6 +200,45 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(output["listings"][0]["url"], recent.url)
         inbox = json.loads((self.directory / "artifacts/tracker-input.json").read_text())
         self.assertEqual([row["url"] for row in inbox], [recent.url])
+
+    def test_tracker_archives_old_rows_and_restores_checked_matches(self):
+        eligible = {"company": "Example", "title": "Software Engineer I", "location": "Boston, MA",
+                    "url": URL, "full_time_stated": True}
+        old = {**eligible, "title": "Software Engineer Intern", "url": URL + "/intern"}
+        ambiguous = {**eligible, "title": "Software Engineer", "url": URL + "/general"}
+        tracker, _ = job_tracker.merge("", [eligible, old, ambiguous])
+        tracker = tracker.replace("- [ ] ", "- [x] ")
+        _, active, archived = job_tracker.tracker_sections(tracker)
+        self.assertEqual(len(active), 1)
+        self.assertEqual(len(archived), 2)
+        self.assertTrue(all(row.startswith("- [x]") for row in archived))
+        promoted = {**ambiguous, "entry_level_full_time": True}
+        updated, _ = job_tracker.merge(tracker, [promoted])
+        _, active, archived = job_tracker.tracker_sections(updated)
+        self.assertEqual(len(active), 2)
+        self.assertEqual(len(archived), 1)
+        self.assertTrue(all(row.startswith("- [x]") for row in active + archived))
+        self.assertEqual(job_tracker.merge(updated, [promoted])[0], updated)
+
+    def test_sheet_layout_marks_old_records_without_overwriting_notes(self):
+        existing = [sync_sheets.HEADERS,
+                    ["2026-12-23", "Example", "Software Engineer I", "NYC", URL, "Applied", "Keep me"],
+                    ["2026-12-22", "Example", "Staff Engineer", "NYC", URL + "/staff", "Saved", "Keep this too"]]
+        sheet = {"properties": {"sheetId": 17, "gridProperties": {"rowCount": 1000, "columnCount": 26}}}
+        requests = sync_sheets.sheet_layout_requests(sheet, existing, {URL})
+        cells = next(req["updateCells"] for req in requests if "updateCells" in req
+                     and req["updateCells"]["start"]["columnIndex"] == 7)
+        self.assertEqual(cells["start"]["columnIndex"], 7)
+        self.assertEqual([row["values"][0]["userEnteredValue"]["stringValue"] for row in cells["rows"]],
+                         ["Eligibility", "Entry-level", "Archived"])
+        basic_filter = requests[-1]["setBasicFilter"]["filter"]
+        self.assertEqual(basic_filter["criteria"]["7"]["hiddenValues"], ["Archived"])
+        self.assertTrue(any("sortRange" in req for req in requests))
+        links = next(req["updateCells"] for req in requests if "updateCells" in req
+                     and req["updateCells"]["start"]["columnIndex"] == 4)
+        formula = links["rows"][0]["values"][0]["userEnteredValue"]["formulaValue"]
+        self.assertEqual(formula, '=HYPERLINK("https://example.test/apply","Apply ↗")')
+        self.assertEqual(sync_sheets.sheet_url(formula), URL)
 
     def test_sheets_reads_literal_separators_in_current_and_legacy_tracker_rows(self):
         listing = {
@@ -248,7 +287,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([cell["userEnteredValue"]["stringValue"] for cell in values], rows[1])
 
         session.reset_mock(side_effect=True)
-        session.get.return_value.json.return_value = {"values": [sync_sheets.HEADERS, existing, rows[1]]}
+        linked = [*rows[1][:4], f'=HYPERLINK("{rows[1][4]}","Apply ↗")', *rows[1][5:]]
+        session.get.return_value.json.return_value = {"values": [sync_sheets.HEADERS, existing, linked]}
         self.assertEqual(sync_sheets.sync_missing(session, "sheet_test", rows), 0)
         session.post.assert_not_called()
 
@@ -318,7 +358,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertNotIn("private-value", str(caught.exception))
 
     def test_role_templates_share_call_budget(self):
-        science_job = ingest.make_job("Computational Biologist", "Example",
+        science_job = ingest.make_job("Computational Biologist I", "Example",
                                       "Boston, MA", URL + "/biotech", JD)
         self.assertEqual(science_job.role, "Life sciences / healthtech")
         self.assertEqual(sample().role, "Software engineering")
