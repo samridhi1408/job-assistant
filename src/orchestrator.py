@@ -49,7 +49,8 @@ def listing_data(job):
 
 
 def report_matches(jobs):
-    listings = [listing_data(job) for job in jobs]
+    chronological = sorted(jobs, key=lambda job: job.posted_at or "", reverse=True)
+    listings = [listing_data(job) for job in chronological]
     if listings:
         write(ROOT / "artifacts/matched-jobs.json", dump(listings))
     summary_path = os.getenv("GITHUB_STEP_SUMMARY")

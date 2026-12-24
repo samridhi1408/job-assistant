@@ -28,7 +28,7 @@ reports in one command. In `JOB_TRACKER.local.md`, change a job's checkbox from
 `[ ]` to `[x]` after applying. Keep checked rows in the file so future imports
 retain their status. The checklist is excluded from Git.
 
-The Actions summary prioritizes followed employers, explicit 2027 matches, and stated full-time status. The checklist orders entries by posting date and retains existing checkboxes. The optional Actions repository variable `JOB_TRACKER_SINCE` accepts an ISO timestamp or date. When set, the tracker admits only listings with a known posting date after that cutoff. A blank setting includes open listings with no reported posting date.
+The Actions summary, matched-jobs download, and checklist sort by posting date, newest first, with undated listings last. The checklist retains existing checkboxes. The optional Actions repository variable `JOB_TRACKER_SINCE` accepts an ISO timestamp or date. When set, the tracker admits only listings with a known posting date after that cutoff. A blank setting includes open listings with no reported posting date.
 
 ## Always-on fallback scheduler
 
