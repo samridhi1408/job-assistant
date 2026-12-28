@@ -1,4 +1,7 @@
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, call
+
 from unittest.mock import patch
 
 import ingest
@@ -72,6 +75,68 @@ class FullTimeIngestTests(unittest.TestCase):
         self.assertTrue(jobs[0].followed)
         self.assertEqual(job_tracker.select_untracked(jobs, "", None), jobs)
         self.assertEqual(job_tracker.select_untracked(jobs, "", "2026-12-01"), [])
+
+    def test_fetch_backs_off_and_respects_long_retry_after(self):
+        unavailable = Mock(status_code=503, headers={})
+        limited = Mock(status_code=429, headers={"Retry-After": "3"})
+        ready = Mock(status_code=200, headers={})
+        with patch.object(ingest.requests, "get", side_effect=[unavailable, limited, ready]), \
+                patch.object(ingest, "sleep") as sleep:
+            self.assertIs(ingest.fetch("https://example.com", 4), ready)
+            self.assertEqual(sleep.call_args_list, [call(1), call(3)])
+        limited.headers["Retry-After"] = "120"
+        with patch.object(ingest.requests, "get", return_value=limited) as get, \
+                patch.object(ingest, "sleep") as sleep:
+            self.assertIs(ingest.fetch("https://example.com", 4), limited)
+            get.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_ingest_rejects_stale_undated_future_and_blank_descriptions(self):
+        now = datetime.now(timezone.utc)
+        url = "https://example.com/"
+        fixture = [
+            ("Software Engineer I", name, "Boston, MA", url + name, description, date, "FullTime")
+            for name, description, date in [
+                ("recent", "Zero years of experience required", now.date().isoformat()),
+                ("stale", "Entry-level role", (now - timedelta(days=31)).isoformat()),
+                ("undated", "Entry-level role", None),
+                ("future", "Entry-level role", (now + timedelta(days=1)).isoformat()),
+                ("blank", "", now.date().isoformat()),
+            ]
+        ]
+        with patch.object(ingest, "records", return_value=fixture):
+            jobs, errors = ingest.ingest([{}], {}, None, posting_days=30)
+        self.assertEqual(errors, 0)
+        self.assertEqual([job.company for job in jobs], ["recent"])
+
+    def test_curated_employer_description_can_override_the_feed(self):
+        now = datetime.now(timezone.utc)
+        date = now.date().isoformat()
+        board = "https://job-boards.greenhouse.io/example/jobs/"
+        feed = {"type": "fulltime_new_grad", "url": "https://example.com/feed"}
+        candidates = [{"title": "2027 Software Engineer, New Grad", "company": f"Firm {i}",
+                       "location": "Boston, MA", "listingUrl": board + str(i),
+                       "posted": date, "matchKind": "entry_level"} for i in range(1, 5)]
+
+        def get(url, timeout, **options):
+            if url == feed["url"]:
+                return Mock(status_code=200, json=lambda: {"jobs": candidates})
+            self.assertTrue(url.startswith("https://boards-api.greenhouse.io/"))
+            self.assertFalse(options["allow_redirects"])
+            record = {
+                "1": {"content": "<h2>Requirements</h2><p>0 to 2 years of experience</p>"},
+                "2": {"content": "<h2>Requirements</h2><p>4+ years of experience</p>"},
+                "3": {"content": "", "first_published": date},
+                "4": {"content": "This is a full-time role.",
+                      "first_published": (now - timedelta(days=40)).isoformat()},
+            }[url.rsplit("/", 1)[1]]
+            return Mock(status_code=200, json=lambda: record)
+
+        with patch.object(ingest, "fetch", side_effect=get):
+            jobs, errors = ingest.ingest([feed], {}, None, posting_days=30)
+        self.assertEqual(errors, 0)
+        self.assertEqual([job.company for job in jobs], ["Firm 1"])
+        self.assertIn("0 to 2 years", jobs[0].description)
 
     def test_ashby_secondary_us_location_and_employment(self):
         feed = {"type": "ashby", "board": "example", "company": "Example", "followed": True}

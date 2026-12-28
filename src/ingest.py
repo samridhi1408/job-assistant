@@ -1,10 +1,12 @@
 import csv
 import hashlib
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import os
 from html import unescape
 import re
+from time import sleep
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
@@ -18,6 +20,9 @@ ENDPOINTS = {
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{}",
 }
 GREENHOUSE_BATCH_SIZE = 64
+RETRYABLE = {408, 429, 500, 502, 503, 504}
+DESCRIPTION_LIMIT = 12
+DETAIL_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co"}
 US_CITIES = re.compile(
     r"\b(?:NYC|New York City|New York|San Francisco|Bay Area|Seattle|Chicago|Boston|"
     r"Pittsburgh|San Diego|Los Angeles|Salt Lake City|Raleigh|Mountain View|"
@@ -44,7 +49,7 @@ NON_PERMANENT = re.compile(
     r"contract(?:or|[- ]to[- ]hire)?|post[- ]?doc(?:toral)?|fellowship|returnship|volunteer)\b"
     r"|\bfixed[- ]term\b", re.I
 )
-FULL_TIME = re.compile(r"\b(?:full[- ]?time|permanent|regular)\b", re.I)
+FULL_TIME = re.compile(r"\b(?:full[-_ ]?time|permanent|regular)\b", re.I)
 EMPLOYMENT_LABEL = re.compile(r"^(?:employment|job|position) type\s*:\s*(.+)$", re.I)
 EARLY_CAREER = (
     r"(?:new (?:college )?grad(?:uate)?s?|(?:university|college|recent) grad(?:uate)?s?|"
@@ -209,6 +214,85 @@ def posting_date(value):
         return None
 
 
+def fetch(url, timeout, *, attempts=3, allow_redirects=True):
+    for attempt in range(attempts):
+        delay = 2 ** attempt
+        try:
+            response = requests.get(url, timeout=timeout, allow_redirects=allow_redirects)
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt + 1 == attempts:
+                raise
+        else:
+            if response.status_code not in RETRYABLE or attempt + 1 == attempts:
+                return response
+            retry_after = response.headers.get("Retry-After")
+            if retry_after:
+                retry_at = posting_date(retry_after)
+                if retry_at:
+                    delay = max(delay, (datetime.fromisoformat(retry_at) -
+                                        datetime.now(timezone.utc)).total_seconds())
+                elif retry_after.isdecimal():
+                    delay = max(delay, int(retry_after))
+                if delay > 8:
+                    return response
+            response.close()
+        sleep(delay)
+
+
+def in_posting_window(value, now, days):
+    if days is None:
+        return True
+    normalized = posting_date(value)
+    if normalized is None:
+        return False
+    posted = datetime.fromisoformat(normalized)
+    return now - timedelta(days=days) <= posted <= now
+
+
+def published_details(url, now):
+    canonical = canonical_url(url)
+    parts = urlsplit(canonical)
+    board = re.fullmatch(r"/([A-Za-z0-9_-]+)/jobs/(\d+)", parts.path)
+    if parts.hostname == "job-boards.greenhouse.io" and board:
+        endpoint = f"https://boards-api.greenhouse.io/v1/boards/{board[1]}/jobs/{board[2]}"
+        response = fetch(endpoint, 4, attempts=2, allow_redirects=False)
+        if response.status_code != 200:
+            return None
+        job = response.json()
+        if "internal_job_id" in job and job["internal_job_id"] is None:
+            return None
+        employment = next((field.get("value") for field in job.get("metadata") or []
+                           if str(field.get("name", "")).casefold() in
+                           {"employment type", "job type", "position type"}), None)
+        return job.get("content", ""), job.get("first_published"), employment
+
+    if not (parts.hostname in DETAIL_HOSTS or parts.hostname.endswith(".myworkdayjobs.com")):
+        return None
+    response = fetch(canonical, 4, attempts=2, allow_redirects=False)
+    if response.status_code != 200:
+        return None
+    soup = BeautifulSoup(response.content, "html.parser")
+    for script in soup.select('script[type="application/ld+json"]'):
+        try:
+            data = json.loads(script.string or "")
+        except ValueError:
+            continue
+        nodes = data.get("@graph", [data]) if isinstance(data, dict) else data
+        if not isinstance(nodes, list):
+            continue
+        for node in nodes:
+            if not isinstance(node, dict) or node.get("@type") != "JobPosting":
+                continue
+            expiry = posting_date(node.get("validThrough"))
+            if expiry and datetime.fromisoformat(expiry) < now:
+                return None
+            kind = node.get("employmentType")
+            if isinstance(kind, list):
+                kind = " ".join(str(item) for item in kind)
+            return node.get("description", ""), node.get("datePosted"), kind
+    return None
+
+
 def role_family(title, context, domain):
     if DRY_LAB.search(title):
         return "Life sciences / healthtech"
@@ -243,7 +327,7 @@ def entry_level(title, description_lines=(), source_entry_level=False):
 
 def make_job(title, company, location, url, markup, posted_at=None, employment="", source_entry_level=False, *,
              us_remote=False, season="", domain="", followed=False, full_time_feed=False):
-    employment = str(employment or "").strip()
+    employment = str(employment or "").strip().replace("_", " ")
     if (NON_PERMANENT.search(title) or NON_PERMANENT.search(employment)
             or employment.lower() in {"parttime", "internship", "fixedterm", "fixed-term"}):
         return None
@@ -301,13 +385,13 @@ def greenhouse_boards(text, run_number):
     size = min(len(ordered), GREENHOUSE_BATCH_SIZE)
     for offset in range(size):
         slug = ordered[(start + offset) % len(ordered)]
-        yield {"type": "greenhouse", "company": boards[slug], "board": slug, "timeout": 5}
+        yield {"type": "greenhouse", "company": boards[slug], "board": slug, "timeout": 4, "attempts": 2}
 
 
-def records(feed):
+def records(feed, *, posting_days=None, now=None, run_number=1):
     kind = feed["type"]
     url = ENDPOINTS[kind].format(quote(feed["board"], safe="")) if kind in ENDPOINTS else feed["url"]
-    response = requests.get(url, timeout=feed.get("timeout", 15))
+    response = fetch(url, feed.get("timeout", 15), attempts=feed.get("attempts", 3))
     response.raise_for_status()
     if kind == "rss":
         for item in ElementTree.fromstring(response.content).findall("./channel/item"):
@@ -323,12 +407,40 @@ def records(feed):
                 yield (item["title"], item["company_name"], "; ".join(item["locations"]),
                        item["url"], "", item.get("date_posted"))
     elif kind == "fulltime_new_grad":
-        for item in payload["jobs"]:
-            if item.get("listingUrl"):
-                yield (item["title"], item["company"], item["location"], item["listingUrl"],
-                       "", item.get("posted"), "Full-time",
-                       item.get("matchKind") == "entry_level" or
-                       bool(ENTRY_TITLE.search(str(item.get("eligibility", "")))))
+        candidates = [
+            item for item in payload["jobs"] if item.get("listingUrl")
+            and in_posting_window(item.get("posted"), now, posting_days)
+        ]
+        if candidates:
+            offset = (run_number - 1) * DESCRIPTION_LIMIT % len(candidates)
+            candidates = candidates[offset:] + candidates[:offset]
+        loaded = 0
+        for item in candidates:
+            title = item["title"]
+            if SENIOR_TITLE.search(title) or NON_PERMANENT.search(title):
+                continue
+            description, posted, employment = item.get("description", ""), item.get("posted"), "Full-time"
+            if posting_days is not None and not description:
+                if loaded == DESCRIPTION_LIMIT:
+                    break
+                try:
+                    location = urlsplit(canonical_url(item["listingUrl"]))
+                    if not (location.hostname in DETAIL_HOSTS | {"job-boards.greenhouse.io"}
+                            or location.hostname.endswith(".myworkdayjobs.com")):
+                        continue
+                    loaded += 1
+                    details = published_details(item["listingUrl"], now)
+                except (requests.RequestException, ValueError):
+                    continue
+                if not details or not details[0]:
+                    continue
+                description, official_date, official_employment = details
+                posted = official_date or posted
+                employment = official_employment or employment
+            yield (title, item["company"], item["location"], item["listingUrl"],
+                   description, posted, employment,
+                   item.get("matchKind") == "entry_level" or
+                   bool(ENTRY_TITLE.search(str(item.get("eligibility", "")))))
     elif kind == "greenhouse":
         for item in payload["jobs"]:
             if "internal_job_id" in item and item["internal_job_id"] is None:
@@ -368,23 +480,28 @@ def records(feed):
         raise ValueError("Unknown feed type")
 
 
-def ingest(feeds, seen, limit):
+def ingest(feeds, seen, limit, *, posting_days=None):
     jobs, errors = [], 0
     if limit == 0:
         return jobs, errors
+    now = datetime.now(timezone.utc)
+    run_number = int(os.environ.get("GITHUB_RUN_NUMBER") or (now.timestamp() // 900))
     for feed in feeds:
         try:
             if feed.get("type") == "greenhouse_directory":
-                directory = requests.get(feed["url"], timeout=15)
+                directory = fetch(feed["url"], 15)
                 directory.raise_for_status()
-                run_number = int(os.environ.get("GITHUB_RUN_NUMBER") or
-                                 (datetime.now(timezone.utc).timestamp() // 900))
                 sources = greenhouse_boards(directory.text, run_number)
             else:
                 sources = [feed]
             for source in sources:
                 try:
-                    for record in records(source):
+                    for record in records(source, posting_days=posting_days, now=now,
+                                          run_number=run_number):
+                        if posting_days is not None and (
+                            not record[4] or not in_posting_window(record[5], now, posting_days)
+                        ):
+                            continue
                         try:
                             job = make_job(*record, us_remote=source.get("us_remote", False),
                                            season=source.get("season", ""),

@@ -28,7 +28,9 @@ reports in one command. In `JOB_TRACKER.local.md`, change a job's checkbox from
 `[ ]` to `[x]` after applying. Keep checked rows in the file so future imports
 retain their status. The checklist is excluded from Git.
 
-The Actions summary, matched-jobs download, and checklist sort by posting date, newest first, with undated listings last. Past listings that no longer qualify move into Archived listings with their application history. The checklist retains existing checkboxes. The optional Actions repository variable `JOB_TRACKER_SINCE` accepts an ISO timestamp or date. When set, the tracker admits only listings with a known posting date after that cutoff. A blank setting includes open listings with no reported posting date.
+The Actions summary, matched-jobs download, and checklist sort by posting date, newest first. New listings need a known posting date from the previous 30 days. Change the window with the `JOB_MAX_AGE_DAYS` Actions variable (1–365). Past listings that no longer qualify move into Archived listings with their application history. The checklist retains existing checkboxes. The optional Actions repository variable `JOB_TRACKER_SINCE` accepts an ISO timestamp or date. When set, the tracker admits only listings with a known posting date after that cutoff. The cutoff supplements the rolling posting window. Existing application history stays in the tracker.
+
+Transient feed failures retry with exponential backoff. If a server requests a longer wait, the current scan defers that request. ATS descriptions are checked for role, employment type, experience, and 2027 cohort signals. The curated feed also checks available first-party Greenhouse descriptions and structured details from supported public ATS pages. Up to 12 detail requests are attempted per scan; records without a readable description are skipped.
 
 ## Always-on fallback scheduler
 

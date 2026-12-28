@@ -119,8 +119,11 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(jobs[0].full_time_stated)
 
     def test_links_only_reports_all_matches_and_remembers_them(self):
+        from datetime import datetime, timezone
+
+        posted = datetime.now(timezone.utc).date().isoformat()
         fixture = [(f"2027 Software Engineer, New Grad {i}", f"Example {i}",
-                    "Boston, MA", URL + f"/{i}", JD) for i in range(7)]
+                    "Boston, MA", URL + f"/{i}", JD, posted) for i in range(7)]
         summary_file = self.directory / "summary.md"
         state = self.directory / "state.json"
         args = argparse.Namespace(ingest_only=False, no_sync=True, links_only=True)

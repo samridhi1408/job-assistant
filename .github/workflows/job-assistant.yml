@@ -21,6 +21,7 @@ jobs:
     env:
       DRY_RUN_SUBMIT: "true"
       MAX_NEW_JOBS_PER_RUN: "5"
+      JOB_MAX_AGE_DAYS: ${{ vars.JOB_MAX_AGE_DAYS }}
       MAX_LLM_CALLS_PER_RUN: "15"
       RUN_TIMEOUT_SEC: "420"
       JOB_ASSISTANT_FEEDS_JSON: ${{ vars.JOB_ASSISTANT_FEEDS_JSON }}

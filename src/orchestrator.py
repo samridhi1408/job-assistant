@@ -80,6 +80,12 @@ def run(args, state_path):
     jobs_cap = cap("MAX_NEW_JOBS_PER_RUN", 5)
     calls_cap = cap("MAX_LLM_CALLS_PER_RUN", 15)
     try:
+        posting_days = int(os.getenv("JOB_MAX_AGE_DAYS") or "30")
+    except ValueError:
+        posting_days = 0
+    if not 1 <= posting_days <= 365:
+        raise ConfigurationError("JOB_MAX_AGE_DAYS must be an integer from 1 to 365")
+    try:
         seen = read(state_path) if state_path.exists() else {}
     except json.JSONDecodeError as error:
         raise ConfigurationError(
@@ -96,13 +102,14 @@ def run(args, state_path):
                            for key, value in seen.items()}
     if os.environ.get("JOB_TRACKER_ENABLED") == "true" and not args.ingest_only:
         snapshot = Path(os.environ["JOB_TRACKER_PATH"]).read_text(encoding="utf-8")
-        scanned, feed_errors = ingest(feeds, {}, None)
+        scanned, feed_errors = ingest(feeds, {}, None, posting_days=posting_days)
         scanned = select_untracked(scanned, snapshot, os.getenv("JOB_TRACKER_SINCE"))
         tracker_input = [listing_data(job) for job in scanned]
         write(ROOT / "artifacts/tracker-input.json", dump(tracker_input))
         jobs = select_new(scanned, seen_for_ingest, None)
     else:
-        jobs, feed_errors = ingest(feeds, seen_for_ingest, jobs_cap if args.ingest_only else None)
+        jobs, feed_errors = ingest(feeds, seen_for_ingest, jobs_cap if args.ingest_only else None,
+                                   posting_days=posting_days)
     summary = {"matched": len(jobs), "feed_errors": feed_errors, "llm_calls": 0, "jobs": []}
     if args.ingest_only:
         return summary
