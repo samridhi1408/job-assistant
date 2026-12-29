@@ -98,11 +98,10 @@ class PipelineTests(unittest.TestCase):
             f"greenhouse,board{i:02},Company {i}" for i in range(66)
         )
         csv_data += "\ngreenhouse,board00,Company 0\nlever,other,Other\n"
-        first = list(ingest.greenhouse_boards(csv_data, 1))
-        second = list(ingest.greenhouse_boards(csv_data, 2))
-        self.assertEqual(len(first), 64)
-        self.assertEqual([item["board"] for item in second[:3]], ["board64", "board65", "board00"])
-        self.assertEqual(len({item["board"] for item in first + second}), 66)
+        batches = [list(ingest.greenhouse_boards(csv_data, index)) for index in range(1, 5)]
+        self.assertEqual([len(batch) for batch in batches], [17, 17, 16, 16])
+        self.assertEqual([item["board"] for item in batches[1][:3]], ["board01", "board05", "board09"])
+        self.assertEqual(len({item["board"] for batch in batches for item in batch}), 66)
 
     def test_fulltime_new_grad_uses_employer_link(self):
         item = {"title": "New College Grad 2027 Software Engineer", "company": "Example",

@@ -118,8 +118,14 @@ def run(args, state_path):
         with Path(summary_path).open("a", encoding="utf-8") as stream:
             stream.write("## Job board scan\n\n")
             for key, value in diagnostics.items():
-                if key != "failed_sources":
+                if key not in {"failed_sources", "greenhouse_batch"}:
                     stream.write(f"- {key.replace('_', ' ').capitalize()}: {value}\n")
+            batch = diagnostics.get("greenhouse_batch")
+            if batch:
+                stream.write(f"\n### Greenhouse batch {batch['number']}/{batch['total_batches']}\n\n")
+                for key, value in batch.items():
+                    if key not in {"number", "total_batches"}:
+                        stream.write(f"- {key.replace('_', ' ').capitalize()}: {value}\n")
             for failure in diagnostics["failed_sources"]:
                 stream.write(f"- {failure['source']}: {failure['reason']}\n")
             stream.write("\n")

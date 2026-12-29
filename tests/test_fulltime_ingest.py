@@ -141,12 +141,14 @@ class FullTimeIngestTests(unittest.TestCase):
     def test_board_diagnostics_distinguish_success_failure_and_skips(self):
         import requests
 
-        directory = Mock(text="ats,slug,company_name\ngreenhouse,closed,Closed\n"
-                              "greenhouse,good,Good\ngreenhouse,limited,Limited\n"
-                              "greenhouse,skipped,Skipped\n")
+        directory = Mock(text="ats,slug,company_name\n" + "\n".join(
+            f"greenhouse,firm{i:02d},Firm {i}" for i in range(13)
+        ))
 
         def records(source, **options):
-            status = {"closed": 404, "limited": 429}.get(source["board"])
+            if source["board"] == "firm12":
+                raise ingest.GreenhouseDeferred
+            status = {"firm00": 404, "firm08": 429}.get(source["board"])
             if status:
                 response = requests.Response()
                 response.status_code = status
@@ -161,10 +163,33 @@ class FullTimeIngestTests(unittest.TestCase):
                 [{"type": "greenhouse_directory", "url": "https://example.com/boards.csv"}],
                 {}, None, diagnostics=data,
             )
-        self.assertEqual((jobs, errors, read_board.call_count), ([], 1, 3))
+        self.assertEqual((jobs, errors, read_board.call_count), ([], 1, 4))
+        batch = data.pop("greenhouse_batch")
+        self.assertEqual((batch["scheduled"], batch["deferred"]), (4, 1))
         self.assertEqual(data, {"boards_checked": 3, "boards_succeeded": 1, "boards_failed": 1,
                                "boards_unavailable": 1, "boards_skipped": 1, "invalid_records": 0,
-                               "failed_sources": [{"source": "greenhouse/limited", "reason": "HTTP 429"}]})
+                               "failed_sources": [{"source": "greenhouse/firm08", "reason": "HTTP 429"}]})
+
+    def test_four_greenhouse_batches_cover_every_board_once(self):
+        directory = "ats,slug,company_name\n" + "\n".join(
+            f"greenhouse,firm{i:04d},Firm {i}" for i in range(5591)
+        )
+        batches = [list(ingest.greenhouse_boards(directory, index)) for index in range(1, 6)]
+        self.assertEqual([len(batch) for batch in batches[:4]], [1398, 1398, 1398, 1397])
+        self.assertEqual(len({board["board"] for batch in batches[:4] for board in batch}), 5591)
+        self.assertEqual(batches[0], batches[4])
+
+    def test_greenhouse_pacer_backs_off_after_rate_limit(self):
+        with patch.object(ingest, "monotonic", return_value=100), \
+                patch.dict(ingest.os.environ, {"GREENHOUSE_REQUESTS_PER_SECOND": "15"}):
+            pace = ingest.GreenhousePacer(deadline=300)
+            pace.reserve()
+            self.assertAlmostEqual(pace.next_request, 100 + 1 / 15)
+            pace.backoff(25)
+            self.assertEqual((pace.next_request, pace.requests_per_second), (125, 6))
+            pace.backoff(120)
+            with self.assertRaises(ingest.GreenhouseDeferred):
+                pace.reserve()
 
     def test_ashby_secondary_us_location_and_employment(self):
         feed = {"type": "ashby", "board": "example", "company": "Example", "followed": True}
