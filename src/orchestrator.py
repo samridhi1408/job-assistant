@@ -100,17 +100,29 @@ def run(args, state_path):
     if links_only:
         seen_for_ingest = {key: {**value, "status": "reviewed"} if value["status"] == "reported" else value
                            for key, value in seen.items()}
+    diagnostics = {}
     if os.environ.get("JOB_TRACKER_ENABLED") == "true" and not args.ingest_only:
         snapshot = Path(os.environ["JOB_TRACKER_PATH"]).read_text(encoding="utf-8")
-        scanned, feed_errors = ingest(feeds, {}, None, posting_days=posting_days)
+        scanned, feed_errors = ingest(feeds, {}, None, posting_days=posting_days, diagnostics=diagnostics)
         scanned = select_untracked(scanned, snapshot, os.getenv("JOB_TRACKER_SINCE"))
         tracker_input = [listing_data(job) for job in scanned]
         write(ROOT / "artifacts/tracker-input.json", dump(tracker_input))
         jobs = select_new(scanned, seen_for_ingest, None)
     else:
         jobs, feed_errors = ingest(feeds, seen_for_ingest, jobs_cap if args.ingest_only else None,
-                                   posting_days=posting_days)
-    summary = {"matched": len(jobs), "feed_errors": feed_errors, "llm_calls": 0, "jobs": []}
+                                   posting_days=posting_days, diagnostics=diagnostics)
+    summary = {"matched": len(jobs), "feed_errors": feed_errors, "llm_calls": 0, "jobs": [],
+               "feed_scan": diagnostics}
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if diagnostics and summary_path:
+        with Path(summary_path).open("a", encoding="utf-8") as stream:
+            stream.write("## Job board scan\n\n")
+            for key, value in diagnostics.items():
+                if key != "failed_sources":
+                    stream.write(f"- {key.replace('_', ' ').capitalize()}: {value}\n")
+            for failure in diagnostics["failed_sources"]:
+                stream.write(f"- {failure['source']}: {failure['reason']}\n")
+            stream.write("\n")
     if args.ingest_only:
         return summary
     if os.getenv("GITHUB_STEP_SUMMARY") or links_only:

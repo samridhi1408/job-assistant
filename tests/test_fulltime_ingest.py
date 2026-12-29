@@ -138,6 +138,34 @@ class FullTimeIngestTests(unittest.TestCase):
         self.assertEqual([job.company for job in jobs], ["Firm 1"])
         self.assertIn("0 to 2 years", jobs[0].description)
 
+    def test_board_diagnostics_distinguish_success_failure_and_skips(self):
+        import requests
+
+        directory = Mock(text="ats,slug,company_name\ngreenhouse,closed,Closed\n"
+                              "greenhouse,good,Good\ngreenhouse,limited,Limited\n"
+                              "greenhouse,skipped,Skipped\n")
+
+        def records(source, **options):
+            status = {"closed": 404, "limited": 429}.get(source["board"])
+            if status:
+                response = requests.Response()
+                response.status_code = status
+                raise requests.HTTPError(response=response)
+            return []
+
+        data = {}
+        with patch.object(ingest, "fetch", return_value=directory), \
+                patch.object(ingest, "records", side_effect=records) as read_board, \
+                patch.dict(ingest.os.environ, {"GITHUB_RUN_NUMBER": "1"}):
+            jobs, errors = ingest.ingest(
+                [{"type": "greenhouse_directory", "url": "https://example.com/boards.csv"}],
+                {}, None, diagnostics=data,
+            )
+        self.assertEqual((jobs, errors, read_board.call_count), ([], 1, 3))
+        self.assertEqual(data, {"boards_checked": 3, "boards_succeeded": 1, "boards_failed": 1,
+                               "boards_unavailable": 1, "boards_skipped": 1, "invalid_records": 0,
+                               "failed_sources": [{"source": "greenhouse/limited", "reason": "HTTP 429"}]})
+
     def test_ashby_secondary_us_location_and_employment(self):
         feed = {"type": "ashby", "board": "example", "company": "Example", "followed": True}
         posting = {

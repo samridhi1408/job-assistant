@@ -480,51 +480,89 @@ def records(feed, *, posting_days=None, now=None, run_number=1):
         raise ValueError("Unknown feed type")
 
 
-def ingest(feeds, seen, limit, *, posting_days=None):
+def source_label(source):
+    kind = re.sub(r"[^A-Za-z0-9_-]", "", str(source.get("type", "unknown")))[:40]
+    if source.get("board"):
+        name = re.sub(r"[^A-Za-z0-9_-]", "", str(source["board"]))[:80]
+    else:
+        try:
+            host = urlsplit(source.get("url", "")).hostname or ""
+        except (ValueError, TypeError):
+            host = ""
+        name = re.sub(r"[^A-Za-z0-9.-]", "", host)[:100]
+    return f"{kind}/{name}" if name else kind
+
+
+def error_reason(error):
+    response = getattr(error, "response", None)
+    return f"HTTP {response.status_code}" if response is not None else type(error).__name__
+
+
+def ingest(feeds, seen, limit, *, posting_days=None, diagnostics=None):
     jobs, errors = [], 0
+    results = {"boards_checked": 0, "boards_succeeded": 0, "boards_failed": 0,
+               "boards_unavailable": 0, "boards_skipped": 0, "invalid_records": 0, "failed_sources": []}
+    if diagnostics is not None:
+        diagnostics.update(results)
+        results = diagnostics
     if limit == 0:
         return jobs, errors
     now = datetime.now(timezone.utc)
     run_number = int(os.environ.get("GITHUB_RUN_NUMBER") or (now.timestamp() // 900))
+    source_errors = (requests.RequestException, ValueError, KeyError, TypeError, ElementTree.ParseError)
     for feed in feeds:
+        is_directory = feed.get("type") == "greenhouse_directory"
         try:
-            if feed.get("type") == "greenhouse_directory":
+            if is_directory:
                 directory = fetch(feed["url"], 15)
                 directory.raise_for_status()
-                sources = greenhouse_boards(directory.text, run_number)
+                sources = list(greenhouse_boards(directory.text, run_number))
             else:
                 sources = [feed]
-            for source in sources:
-                try:
-                    for record in records(source, posting_days=posting_days, now=now,
-                                          run_number=run_number):
-                        if posting_days is not None and (
-                            not record[4] or not in_posting_window(record[5], now, posting_days)
-                        ):
-                            continue
-                        try:
-                            job = make_job(*record, us_remote=source.get("us_remote", False),
-                                           season=source.get("season", ""),
-                                           domain=source.get("domain", ""), followed=source.get("followed", False),
-                                           full_time_feed=source.get("full_time", False))
-                        except (ValueError, TypeError, AttributeError):
-                            errors += 1
-                            continue
-                        if job:
-                            jobs.append(job)
-                except requests.HTTPError as error:
-                    if feed.get("type") != "greenhouse_directory":
-                        raise
-                    if error.response.status_code not in {404, 410}:
-                        errors += 1
-                    if error.response.status_code == 429:
-                        break
-                except requests.RequestException:
-                    if feed.get("type") != "greenhouse_directory":
-                        raise
-                    errors += 1
-        except (requests.RequestException, ValueError, KeyError, TypeError, ElementTree.ParseError):
+        except source_errors as error:
             errors += 1
+            results["failed_sources"].append({"source": source_label(feed), "reason": error_reason(error)})
+            continue
+        rate_limited = False
+        for source in sources:
+            is_board = source.get("type") in ENDPOINTS
+            if rate_limited:
+                results["boards_skipped"] += int(is_board)
+                continue
+            results["boards_checked"] += int(is_board)
+            try:
+                for record in records(source, posting_days=posting_days, now=now, run_number=run_number):
+                    if posting_days is not None and (
+                        not record[4] or not in_posting_window(record[5], now, posting_days)
+                    ):
+                        continue
+                    try:
+                        job = make_job(*record, us_remote=source.get("us_remote", False),
+                                       season=source.get("season", ""),
+                                       domain=source.get("domain", ""), followed=source.get("followed", False),
+                                       full_time_feed=source.get("full_time", False))
+                    except (ValueError, TypeError, AttributeError) as error:
+                        errors += 1
+                        results["invalid_records"] += 1
+                        results["failed_sources"].append({
+                            "source": source_label(source), "reason": f"Invalid posting ({type(error).__name__})",
+                        })
+                        continue
+                    if job:
+                        jobs.append(job)
+            except source_errors as error:
+                response = getattr(error, "response", None)
+                status = response.status_code if response is not None else None
+                if is_directory and status in {404, 410}:
+                    results["boards_unavailable"] += 1
+                    continue
+                errors += 1
+                results["boards_failed"] += int(is_board)
+                results["failed_sources"].append({"source": source_label(source), "reason": error_reason(error)})
+                if is_directory and status == 429:
+                    rate_limited = True
+            else:
+                results["boards_succeeded"] += int(is_board)
     return select_new(jobs, seen, limit), errors
 
 
