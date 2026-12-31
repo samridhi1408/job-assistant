@@ -208,6 +208,32 @@ class FullTimeIngestTests(unittest.TestCase):
         self.assertTrue(jobs[0].full_time_stated)
         self.assertIn("Cambridge, US", jobs[0].location)
 
+    def test_greenhouse_missing_location_is_skipped_without_error(self):
+        now = datetime.now(timezone.utc).isoformat()
+        feed = {"type": "greenhouse", "board": "example", "company": "Example"}
+        payload = {"jobs": [
+            {
+                "title": "Software Engineer I",
+                "location": {"name": None},
+                "absolute_url": "https://job-boards.greenhouse.io/example/jobs/1",
+                "content": "<p>Full-time role</p>",
+                "first_published": now,
+            },
+            {
+                "title": "Software Engineer I",
+                "location": None,
+                "absolute_url": "https://job-boards.greenhouse.io/example/jobs/2",
+                "content": "<p>Full-time role</p>",
+                "first_published": now,
+            },
+        ]}
+        data = {}
+        with patch.object(ingest.requests, "get") as get:
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = payload
+            jobs, errors = ingest.ingest([feed], {}, None, posting_days=30, diagnostics=data)
+        self.assertEqual((jobs, errors, data["invalid_records"]), ([], 0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

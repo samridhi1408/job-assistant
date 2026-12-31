@@ -200,6 +200,26 @@ def run(args, state_path):
     return summary
 
 
+def run_failed(summary):
+    if any("error" in item for item in summary["jobs"]):
+        return True
+    scan = summary.get("feed_scan") or {}
+    failed_sources = scan.get("failed_sources") or []
+    boards_checked = scan.get("boards_checked", 0)
+    boards_succeeded = scan.get("boards_succeeded", 0)
+    boards_failed = scan.get("boards_failed", 0)
+    invalid_records = scan.get("invalid_records", 0)
+    if not failed_sources:
+        return bool(summary.get("feed_errors"))
+    if boards_checked > 0 and boards_succeeded == 0:
+        return True
+    if len(failed_sources) - boards_failed - invalid_records > 0:
+        return True
+    if invalid_records > 2 and (boards_checked == 0 or invalid_records * 20 >= boards_checked):
+        return True
+    return boards_failed > 2 and boards_failed * 10 >= boards_checked
+
+
 def main():
     parser = argparse.ArgumentParser(description="Track 2027 full-time jobs and prepare optional application drafts")
     parser.add_argument("--ingest-only", action="store_true", help="Count new eligible postings")
@@ -221,9 +241,23 @@ def main():
             counts = {key: value for key, value in summary.items() if key not in {"jobs", "listings"}}
             print(dump({**counts, "jobs": len(summary["jobs"]),
                         "job_errors": sum("error" in item for item in summary["jobs"])}))
-            if not args.ingest_only and (summary["matched"] or summary["feed_errors"]):
+            failed = run_failed(summary)
+            if not args.ingest_only and (summary["matched"] or failed):
                 notify(summary)
-            return int(bool(summary["feed_errors"] or any("error" in item for item in summary["jobs"])))
+            if summary["feed_errors"] and not failed:
+                if os.getenv("GITHUB_ACTIONS") == "true":
+                    print(
+                        f"::warning::Completed with {summary['feed_errors']} partial feed/record error(s); "
+                        "see job summary for details."
+                    )
+                summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+                if summary_path:
+                    with Path(summary_path).open("a", encoding="utf-8") as stream:
+                        stream.write(
+                            f"> Warning: Completed with {summary['feed_errors']} partial feed/record error(s); "
+                            "see failed sources above.\n\n"
+                        )
+            return int(failed)
     except ConfigurationError as error:
         print(f"Run failed. {error}", file=sys.stderr)
         return 1

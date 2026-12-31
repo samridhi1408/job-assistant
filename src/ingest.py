@@ -345,9 +345,12 @@ def make_job(title, company, location, url, markup, posted_at=None, employment="
     if (NON_PERMANENT.search(title) or NON_PERMANENT.search(employment)
             or employment.lower() in {"parttime", "internship", "fixedterm", "fixed-term"}):
         return None
+    location = location.strip() if isinstance(location, str) else ""
+    if not location:
+        return None
     if not (US.search(location) or US_STATE.search(location) or any(
             US_CITIES.search(item.strip()) for item in location.split(";")) or
-            (us_remote and location.strip().lower() in {"remote", "remote - us"})):
+            (us_remote and location.lower() in {"remote", "remote - us"})):
         return None
 
     if not any(pattern.search(title) for pattern in (DRY_LAB, SOFTWARE, RELATED_TITLE)):
@@ -463,7 +466,8 @@ def records(feed, *, posting_days=None, now=None, run_number=1):
                  if str(field.get("name", "")).casefold() in {"employment type", "job type", "position type"}),
                 "",
             )
-            yield (item["title"], feed["company"], item["location"]["name"], item["absolute_url"],
+            location = (item.get("location") or {}).get("name") or ""
+            yield (item["title"], feed["company"], location, item["absolute_url"],
                    item.get("content", ""), item.get("first_published"), employment)
     elif kind == "lever":
         for item in payload:

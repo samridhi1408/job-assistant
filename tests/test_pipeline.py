@@ -428,3 +428,188 @@ class PipelineTests(unittest.TestCase):
                   "screenshot": "draft.png", "reason": "review_required"}
         with self.assertRaises(Exception):
             verify(job, BASE, FACTS, VALID_PATCH, apply_patch(BASE, VALID_PATCH, FACTS), result, output)
+
+    def test_run_failed_tolerates_minor_partial_board_errors(self):
+        # 2 transient timeouts out of 1406 boards should not mark draft failed
+        self.assertFalse(orchestrator.run_failed({
+            "feed_errors": 2,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 1406,
+                "boards_succeeded": 1365,
+                "boards_failed": 2,
+                "invalid_records": 0,
+                "failed_sources": [
+                    {"source": "greenhouse/one", "reason": "ReadTimeout"},
+                    {"source": "greenhouse/two", "reason": "ReadTimeout"},
+                ],
+            },
+        }))
+        # A few invalid records should not mark draft failed
+        self.assertFalse(orchestrator.run_failed({
+            "feed_errors": 1,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 1406,
+                "boards_succeeded": 1377,
+                "boards_failed": 0,
+                "invalid_records": 1,
+                "failed_sources": [
+                    {"source": "greenhouse/cityvetinc", "reason": "Invalid posting (TypeError)"},
+                ],
+            },
+        }))
+        # All checked boards failing should fail
+        self.assertTrue(orchestrator.run_failed({
+            "feed_errors": 2,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 2,
+                "boards_succeeded": 0,
+                "boards_failed": 2,
+                "invalid_records": 0,
+                "failed_sources": [
+                    {"source": "greenhouse/one", "reason": "ReadTimeout"},
+                    {"source": "greenhouse/two", "reason": "ReadTimeout"},
+                ],
+            },
+        }))
+        # Top-level feed failure should fail
+        self.assertTrue(orchestrator.run_failed({
+            "feed_errors": 1,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 8,
+                "boards_succeeded": 8,
+                "boards_failed": 0,
+                "invalid_records": 0,
+                "failed_sources": [
+                    {"source": "greenhouse_directory/raw.githubusercontent.com", "reason": "HTTP 503"},
+                ],
+            },
+        }))
+        # High failure rate (>2 and >=10%) should fail
+        self.assertTrue(orchestrator.run_failed({
+            "feed_errors": 3,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 20,
+                "boards_succeeded": 17,
+                "boards_failed": 3,
+                "invalid_records": 0,
+                "failed_sources": [
+                    {"source": f"greenhouse/b{i}", "reason": "ReadTimeout"} for i in range(3)
+                ],
+            },
+        }))
+        # 2 invalid records out of 1406 boards should still be tolerated
+        self.assertFalse(orchestrator.run_failed({
+            "feed_errors": 2,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 1406,
+                "boards_succeeded": 1377,
+                "boards_failed": 0,
+                "invalid_records": 2,
+                "failed_sources": [
+                    {"source": f"greenhouse/b{i}", "reason": "Invalid posting (TypeError)"}
+                    for i in range(2)
+                ],
+            },
+        }))
+        # 3+ invalid records on a non-board feed should fail
+        self.assertTrue(orchestrator.run_failed({
+            "feed_errors": 3,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 0,
+                "boards_succeeded": 0,
+                "boards_failed": 0,
+                "invalid_records": 3,
+                "failed_sources": [
+                    {"source": "curated/feed", "reason": "Invalid posting (TypeError)"}
+                    for i in range(3)
+                ],
+            },
+        }))
+        # Systemic invalid records (>=5% of checked boards and >2) should fail
+        self.assertTrue(orchestrator.run_failed({
+            "feed_errors": 75,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 1406,
+                "boards_succeeded": 1377,
+                "boards_failed": 0,
+                "invalid_records": 75,
+                "failed_sources": [
+                    {"source": f"greenhouse/b{i}", "reason": "Invalid posting (TypeError)"}
+                    for i in range(75)
+                ],
+            },
+        }))
+        # Any job error should still fail
+        self.assertTrue(orchestrator.run_failed({
+            "feed_errors": 0,
+            "jobs": [{"error": "RuntimeError"}],
+            "feed_scan": {},
+        }))
+
+    def test_main_warning_and_notify_behavior(self):
+        import io
+        import sys
+        from contextlib import redirect_stdout
+
+        summary_file = self.directory / "summary.md"
+        partial = {
+            "matched": 0,
+            "feed_errors": 1,
+            "llm_calls": 0,
+            "jobs": [],
+            "feed_scan": {
+                "boards_checked": 1406,
+                "boards_succeeded": 1365,
+                "boards_failed": 1,
+                "invalid_records": 0,
+                "failed_sources": [{"source": "greenhouse/one", "reason": "ReadTimeout"}],
+            },
+        }
+        buf = io.StringIO()
+        with patch.object(orchestrator, "ROOT", self.directory), \
+                patch.object(orchestrator, "run", return_value=partial), \
+                patch.object(orchestrator, "notify") as mock_notify, \
+                patch.object(sys, "argv", ["orchestrator.py"]), \
+                patch.dict(os.environ, {
+                    "GITHUB_ACTIONS": "true",
+                    "GITHUB_STEP_SUMMARY": str(summary_file),
+                }), \
+                redirect_stdout(buf):
+            self.assertEqual(orchestrator.main(), 0)
+        mock_notify.assert_not_called()
+        self.assertIn("::warning::Completed with 1 partial feed/record error(s);", buf.getvalue())
+        self.assertIn(
+            "> Warning: Completed with 1 partial feed/record error(s); see failed sources above.",
+            summary_file.read_text(encoding="utf-8"),
+        )
+
+        failed = {
+            **partial,
+            "feed_errors": 3,
+            "feed_scan": {
+                "boards_checked": 0,
+                "boards_succeeded": 0,
+                "boards_failed": 0,
+                "invalid_records": 3,
+                "failed_sources": [
+                    {"source": "curated/feed", "reason": "Invalid posting (TypeError)"}
+                    for _ in range(3)
+                ],
+            },
+        }
+        with patch.object(orchestrator, "ROOT", self.directory), \
+                patch.object(orchestrator, "run", return_value=failed), \
+                patch.object(orchestrator, "notify") as mock_notify, \
+                patch.object(sys, "argv", ["orchestrator.py"]), \
+                patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(orchestrator.main(), 1)
+        mock_notify.assert_called_once_with(failed)
