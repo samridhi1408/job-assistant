@@ -55,7 +55,6 @@ jobs:
           key: seen-jobs-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: seen-jobs-v1-
       - name: Read existing application tracker
-        if: ${{ github.event.repository.private }}
         uses: actions/checkout@v4
         with:
           ref: job-tracker
@@ -63,7 +62,7 @@ jobs:
           persist-credentials: false
       - name: Prepare drafts
         env:
-          JOB_TRACKER_ENABLED: ${{ github.event.repository.private }}
+          JOB_TRACKER_ENABLED: "true"
           JOB_TRACKER_PATH: tracker-snapshot/JOB_TRACKER.md
           JOB_TRACKER_SINCE: ${{ vars.JOB_TRACKER_SINCE }}
         run: |
@@ -80,7 +79,7 @@ jobs:
           fi
       - name: Upload tracker input
         id: tracker-input
-        if: ${{ always() && github.event.repository.private && hashFiles('artifacts/tracker-input.json') != '' }}
+        if: ${{ always() && hashFiles('artifacts/tracker-input.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: tracker-input-${{ github.run_attempt }}
@@ -115,7 +114,7 @@ jobs:
 
   tracker:
     needs: draft
-    if: ${{ always() && github.event.repository.private && needs.draft.outputs.tracker_artifact != '' }}
+    if: ${{ always() && needs.draft.outputs.tracker_artifact != '' }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -138,7 +137,7 @@ jobs:
 
   sheets:
     needs: [draft, tracker]
-    if: ${{ always() && github.event.repository.private && vars.JOB_SHEET_ID != '' && (needs.tracker.result == 'success' || needs.tracker.result == 'skipped') }}
+    if: ${{ always() && vars.JOB_SHEET_ID != '' && (needs.tracker.result == 'success' || needs.tracker.result == 'skipped') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
