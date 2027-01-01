@@ -55,7 +55,7 @@ def sync_missing(session, spreadsheet_id, rows):
     response = session.get(values_url, params={"valueRenderOption": "FORMULA"}, timeout=30)
     response.raise_for_status()
     existing = response.json().get("values", [])
-    if existing and existing[0] != HEADERS:
+    if existing and [str(cell).strip() for cell in existing[0]] != HEADERS:
         raise ValueError("The Jobs tab header does not match the job tracker")
     known = set()
     for row in existing[1:]:

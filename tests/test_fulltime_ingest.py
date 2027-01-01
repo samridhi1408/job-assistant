@@ -234,6 +234,61 @@ class FullTimeIngestTests(unittest.TestCase):
             jobs, errors = ingest.ingest([feed], {}, None, posting_days=30, diagnostics=data)
         self.assertEqual((jobs, errors, data["invalid_records"]), ([], 0, 0))
 
+    def test_ml_data_science_may_june_2027_and_us_only_locations(self):
+        for title in (
+            "Applied Scientist I",
+            "Machine Learning Scientist I",
+            "Deep Learning Engineer I",
+            "NLP Engineer I",
+            "MLOps Engineer I",
+            "Data Scientist I",
+            "Computer Vision Engineer I",
+        ):
+            with self.subTest(title=title):
+                job = self.job(title, "<p>Starting May/June 2027. Full-time.</p>", employment="FullTime")
+                self.assertIsNotNone(job)
+                self.assertTrue(job.target_year_stated)
+        self.assertTrue(self.job("Software Engineer I", "<p>May/June 2027 start date</p>", employment="FullTime").target_year_stated)
+        self.assertIsNone(self.job("Software Engineer I", "<p>May/June 2026 start date</p>", employment="FullTime"))
+
+        for loc in ("Austin", "Mountain View", "Palo Alto", "San Jose", "Minneapolis",
+                    "Denver", "Ontario, CA", "Berlin, NH", "Toronto, Canada; New York, NY"):
+            with self.subTest(loc=loc):
+                self.assertTrue(ingest.is_us_location(loc))
+        for loc in ("Toronto, CA", "Berlin, DE", "Bangalore, IN", "Jakarta, ID", "London, UK"):
+            with self.subTest(loc=loc):
+                self.assertFalse(ingest.is_us_location(loc))
+
+    def test_url_only_dedup_and_null_safe_adapters(self):
+        base = {
+            "title": "Software Engineer I",
+            "company": "Acme",
+            "location": "Austin, TX",
+            "posted_at": "2027-01-01",
+            "entry_level_full_time": True,
+            "full_time_stated": True,
+        }
+        listings = [
+            {**base, "url": "https://example.com/jobs/1"},
+            {**base, "url": "https://example.com/jobs/2"},
+        ]
+        tracker, added = job_tracker.merge("", listings)
+        self.assertEqual(added, 2)
+        self.assertEqual(tracker.count("[Apply]("), 2)
+
+        lv = {"type": "lever", "board": "ex", "company": "Ex"}
+        lv_payload = [
+            {"text": "Software Engineer I", "description": None, "lists": None,
+             "categories": {"location": "Toronto, Canada", "allLocations": ["Austin, TX"], "commitment": "Full-time"},
+             "applyUrl": "https://jobs.lever.co/ex/1"},
+            {"text": "Software Engineer I", "description": None,
+             "lists": [{"text": "Info", "content": None}], "categories": None,
+             "applyUrl": "https://jobs.lever.co/ex/2"},
+        ]
+        with patch.object(ingest, "fetch", return_value=Mock(status_code=200, json=lambda: lv_payload)):
+            jobs, errors = ingest.ingest([lv], {}, None)
+        self.assertEqual((errors, [job.url for job in jobs]), (0, ["https://jobs.lever.co/ex/1"]))
+
 
 if __name__ == "__main__":
     unittest.main()

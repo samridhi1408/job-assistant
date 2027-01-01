@@ -93,6 +93,8 @@ def run(args, state_path):
             f"column {error.colno}."
         ) from None
     feeds = input_json("JOB_ASSISTANT_FEEDS_JSON", "config/feeds.json")
+    if not isinstance(feeds, list):
+        raise ConfigurationError("JOB_ASSISTANT_FEEDS_JSON must be a JSON array")
     if os.environ.get("JOB_ASSISTANT_FEEDS_JSON"):
         feeds = read(ROOT / "config/feeds.json") + feeds
     links_only = getattr(args, "links_only", False)

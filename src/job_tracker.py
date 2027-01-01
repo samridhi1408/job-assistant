@@ -108,7 +108,7 @@ def select_untracked(jobs, current, since):
         if cutoff and (not job.posted_at or job.posted_at <= cutoff):
             continue
         job_id, url_id = listing_identity(job.company, job.title, job.location, job.url)
-        if job_id not in known_jobs and url_id not in known_urls:
+        if url_id not in known_urls:
             selected.append(job)
             known_jobs.add(job_id)
             known_urls.add(url_id)
@@ -129,15 +129,15 @@ def merge(current, listings):
     for listing in listings:
         url = canonical_url(listing["url"])
         fields = ("company", "title", "location")
-        parts = [" ".join(listing[key].split()) for key in fields]
+        parts = [" ".join(str(listing[key]).split()) for key in fields]
         job_id, url_id = listing_identity(*parts, url)
-        if job_id in new_jobs or url_id in new_urls:
+        if url_id in new_urls:
             continue
         eligible = bool(
             (listing.get("entry_level_full_time") or listing.get("full_time_stated")) and
             entry_level(listing["title"], source_entry_level=bool(listing.get("entry_level_full_time")))
         )
-        previous = archive_by_job.get(job_id) or archive_by_url.get(url_id)
+        previous = archive_by_url.get(url_id) or archive_by_job.get(job_id)
         checked = " "
         if previous:
             if not eligible or previous in promoted:
@@ -231,11 +231,14 @@ def publish(listings):
                 write(path, updated)
                 git("add", path.name, cwd=worktree)
                 git("commit", "-m", "Update application checklist", cwd=worktree)
-                if git("push", "origin", f"HEAD:{ref}", cwd=worktree, check=False).returncode == 0:
+                push = git("push", "origin", f"HEAD:{ref}", cwd=worktree, check=False)
+                if push.returncode == 0:
                     return added
+                last_error = (push.stderr or push.stdout).strip()
             finally:
                 git("worktree", "remove", "--force", str(worktree))
-    raise RuntimeError("Could not update the job tracker branch after three attempts")
+    detail = f": {last_error}" if last_error else ""
+    raise RuntimeError(f"Could not update the job tracker branch after three attempts{detail}")
 
 
 def main():

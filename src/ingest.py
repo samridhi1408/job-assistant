@@ -30,8 +30,16 @@ DESCRIPTION_LIMIT = 12
 DETAIL_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co"}
 US_CITIES = re.compile(
     r"\b(?:NYC|New York City|New York|San Francisco|Bay Area|Seattle|Chicago|Boston|"
-    r"Pittsburgh|San Diego|Los Angeles|Salt Lake City|Raleigh|Mountain View|"
-    r"Philadelphia|Houston|Dallas|Atlanta|Baltimore)\b|^SF$", re.I
+    r"Austin|Los Angeles|San Jose|Mountain View|Palo Alto|Menlo Park|Sunnyvale|"
+    r"Santa Clara|Cupertino|Redwood City|San Mateo|San Diego|Sacramento|Denver|"
+    r"Boulder|Salt Lake City|Atlanta|Dallas|Houston|Plano|Raleigh|Chapel Hill|"
+    r"Research Triangle|Charlotte|Pittsburgh|Philadelphia|Baltimore|Washington,?\s*D\.?C\.?|"
+    r"Arlington|McLean|Jersey City|Hoboken|Stamford|Greenwich|Minneapolis|Detroit|"
+    r"Ann Arbor|Madison|Columbus|Indianapolis|Nashville|Miami|Tampa|Orlando|Phoenix|"
+    r"Scottsdale|Tempe|Portland|Provo|Omaha|St\.?\s*Louis|Kansas City|Las Vegas|"
+    r"Wilmington|Beaverton|Bethesda|Bellevue|Redmond|Kirkland|Culver City|Irvine|"
+    r"Santa Monica|Burbank|Oakland|Berkeley|Emeryville|Pleasanton|Fremont|SF|LA|DC)\b",
+    re.I,
 )
 TRACKING = {"source", "ref", "referrer", "gh_src", "lever-source", "fbclid", "gclid"}
 STATES = (
@@ -46,8 +54,39 @@ STATE_CODES = (
     "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV "
     "NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC"
 ).replace(" ", "|")
-US = re.compile(r"\b(?:United States|USA|U\.S|US|Washington,?\s*D\.?C)\b", re.I)
+US = re.compile(r"\b(?:United States|USA|U\.S\.?|US|Washington,?\s*D\.?C\.?)\b", re.I)
 US_STATE = re.compile(rf"(?:,\s*|\s-\s)(?:(?i:{STATES})|{STATE_CODES})\b")
+FOREIGN_COUNTRY = re.compile(
+    r"\b(?:Canada|United Kingdom|UK|Great Britain|England|Scotland|Ireland|France|Germany|"
+    r"Netherlands|Switzerland|Sweden|Norway|Denmark|Finland|Belgium|Austria|Spain|Portugal|"
+    r"Italy|Poland|Czech(?:ia| Republic)?|Romania|Hungary|Greece|Ukraine|Israel|India|China|"
+    r"Hong Kong|Taiwan|Japan|South Korea|Korea|Singapore|Vietnam|Thailand|Malaysia|Indonesia|"
+    r"Philippines|Australia|New Zealand|Brazil|Mexico|Argentina|Colombia|Chile|Peru|South Africa|"
+    r"Nigeria|Egypt|UAE|United Arab Emirates|Saudi Arabia|Turkey|Russia)\b",
+    re.I,
+)
+FOREIGN_CITY_CODE = re.compile(
+    r"\b(?:Toronto|Vancouver|Montreal|Montréal|Ottawa|Waterloo|Calgary|Edmonton|Victoria),\s*CA\b|"
+    r"\b(?:Berlin|Munich|München|Hamburg|Frankfurt|Cologne|Köln|Stuttgart|Düsseldorf),\s*DE\b|"
+    r"\b(?:Bangalore|Bengaluru|Hyderabad|Mumbai|Pune|Chennai|Noida|Gurgaon|Gurugram|Delhi|Kolkata),\s*IN\b|"
+    r"\b(?:Bogot[aá]|Medell[ií]n),\s*CO\b|\bJakarta,\s*ID\b",
+    re.I,
+)
+
+
+def is_us_location(location, us_remote=False):
+    for raw in location.split(";"):
+        item = raw.strip()
+        if not item:
+            continue
+        if us_remote and item.lower() in {"remote", "remote - us"}:
+            return True
+        explicit_us = bool(US.search(item))
+        if not explicit_us and (FOREIGN_COUNTRY.search(item) or FOREIGN_CITY_CODE.search(item)):
+            continue
+        if explicit_us or US_STATE.search(item) or US_CITIES.search(item):
+            return True
+    return False
 TARGET_YEAR = "2027"
 NON_PERMANENT = re.compile(
     r"\b(?:internships?|interns?|co[- ]?op|part[- ]?time|temporar(?:y|ily)|seasonal|"
@@ -89,18 +128,21 @@ SEASON_OR_MONTH = (
     r"(?:spring|summer|fall|autumn|winter|jan\w*|feb\w*|mar\w*|apr\w*|may|"
     r"jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)"
 )
+MONTH_SPAN = rf"{SEASON_OR_MONTH}(?:\s*(?:[-–/]|or|and)\s*{SEASON_OR_MONTH})?"
 COHORT = re.compile(
-    rf"\b{YEAR_CONTEXT}\s*[-–:/,(]*\s*(?:{SEASON_OR_MONTH}\s+)?(20\d{{2}})"
+    rf"\b{YEAR_CONTEXT}\s*[-–:/,(]*\s*(?:{MONTH_SPAN}\s+)?(20\d{{2}})"
     rf"(?:\s*(?:[-–/]|to|or|and)\s*(20\d{{2}}))?\b|"
-    rf"\b(20\d{{2}})\s*[-–:]?\s*(?:{SEASON_OR_MONTH}\s+)?{YEAR_CONTEXT}\b", re.I
+    rf"\b(?:{MONTH_SPAN}\s+)?(20\d{{2}})\s*[-–:]?\s*(?:{SEASON_OR_MONTH}\s+)?{YEAR_CONTEXT}\b", re.I
 )
 SOFTWARE = re.compile(
     r"\b(?:software (?:engineer\w*|developer|development)|SWE|"
     r"(?:backend|back[- ]end|frontend|front[- ]end|full[- ]stack|platform|infrastructure|"
-    r"site reliability|cloud|AI|ML|machine learning|data|research|forward deployed|"
-    r"security|integration) (?:software )?engineer\w*|"
+    r"site reliability|cloud|AI|ML|machine learning|deep learning|NLP|computer vision|"
+    r"LLM|MLOps|data|analytics|research|forward deployed|security|integration|mobile|"
+    r"iOS|Android|embedded|systems) (?:software )?engineer\w*|"
     r"(?:backend|frontend|full[- ]stack|fullstack|application|web) developer|"
-    r"DevOps engineer|data scientis\w*|member of technical staff)\b", re.I
+    r"(?:AI|ML|machine learning|deep learning|NLP|computer vision|applied|decision) scientist\w*|"
+    r"DevOps engineer|SRE|data scientis\w*|member of technical staff)\b", re.I
 )
 DRY_LAB = re.compile(
     r"\b(?:bio[- ]?informatic\w*|chem(?:o)?informatic\w*|pharmacometric\w*|"
@@ -174,6 +216,8 @@ def canonical_url(value):
 
 
 def lines(markup):
+    if not isinstance(markup, str) or not markup:
+        return []
     soup = BeautifulSoup(unescape(markup) if "&lt;" in markup and "<" not in markup
                          else markup, "html.parser")
     for element in soup.select("nav, footer, header, script, style, button"):
@@ -341,16 +385,15 @@ def entry_level(title, description_lines=(), source_entry_level=False):
 
 def make_job(title, company, location, url, markup, posted_at=None, employment="", source_entry_level=False, *,
              us_remote=False, season="", domain="", followed=False, full_time_feed=False):
+    if not isinstance(title, str) or not isinstance(company, str) or not isinstance(url, str):
+        return None
+    markup = markup if isinstance(markup, str) else ""
     employment = str(employment or "").strip().replace("_", " ")
     if (NON_PERMANENT.search(title) or NON_PERMANENT.search(employment)
             or employment.lower() in {"parttime", "internship", "fixedterm", "fixed-term"}):
         return None
     location = location.strip() if isinstance(location, str) else ""
-    if not location:
-        return None
-    if not (US.search(location) or US_STATE.search(location) or any(
-            US_CITIES.search(item.strip()) for item in location.split(";")) or
-            (us_remote and location.lower() in {"remote", "remote - us"})):
+    if not location or not is_us_location(location, us_remote=us_remote):
         return None
 
     if not any(pattern.search(title) for pattern in (DRY_LAB, SOFTWARE, RELATED_TITLE)):
@@ -420,8 +463,11 @@ def records(feed, *, posting_days=None, now=None, run_number=1):
         for item in payload:
             if (item.get("active") and item.get("is_visible") and
                     feed["season"] in (item.get("terms") or [])):
-                yield (item["title"], item["company_name"], "; ".join(item["locations"]),
-                       item["url"], "", item.get("date_posted"))
+                location = "; ".join(
+                    loc.strip() for loc in (item.get("locations") or []) if isinstance(loc, str) and loc.strip()
+                )
+                yield (item.get("title"), item.get("company_name"), location,
+                       item.get("url"), "", item.get("date_posted"))
     elif kind == "fulltime_new_grad":
         candidates = [
             item for item in payload["jobs"] if item.get("listingUrl")
@@ -432,10 +478,10 @@ def records(feed, *, posting_days=None, now=None, run_number=1):
             candidates = candidates[offset:] + candidates[:offset]
         loaded = 0
         for item in candidates:
-            title = item["title"]
-            if SENIOR_TITLE.search(title) or NON_PERMANENT.search(title):
+            title = item.get("title")
+            if not isinstance(title, str) or SENIOR_TITLE.search(title) or NON_PERMANENT.search(title):
                 continue
-            description, posted, employment = item.get("description", ""), item.get("posted"), "Full-time"
+            description, posted, employment = item.get("description") or "", item.get("posted"), "Full-time"
             if posting_days is not None and not description:
                 if loaded == DESCRIPTION_LIMIT:
                     break
@@ -453,7 +499,7 @@ def records(feed, *, posting_days=None, now=None, run_number=1):
                 description, official_date, official_employment = details
                 posted = official_date or posted
                 employment = official_employment or employment
-            yield (title, item["company"], item["location"], item["listingUrl"],
+            yield (title, item.get("company"), item.get("location"), item["listingUrl"],
                    description, posted, employment,
                    item.get("matchKind") == "entry_level" or
                    bool(ENTRY_TITLE.search(str(item.get("eligibility", "")))))
@@ -462,32 +508,44 @@ def records(feed, *, posting_days=None, now=None, run_number=1):
             if "internal_job_id" in item and item["internal_job_id"] is None:
                 continue
             employment = next(
-                (field.get("value") for field in item.get("metadata") or []
-                 if str(field.get("name", "")).casefold() in {"employment type", "job type", "position type"}),
+                (field.get("value") for field in (item.get("metadata") or [])
+                 if isinstance(field, dict)
+                 and str(field.get("name", "")).casefold() in {"employment type", "job type", "position type"}),
                 "",
             )
-            location = (item.get("location") or {}).get("name") or ""
-            yield (item["title"], feed["company"], location, item["absolute_url"],
-                   item.get("content", ""), item.get("first_published"), employment)
+            raw_location = item.get("location")
+            location = raw_location.get("name") if isinstance(raw_location, dict) else ""
+            yield (item.get("title"), feed["company"], location or "", item.get("absolute_url"),
+                   item.get("content") or "", item.get("first_published"), employment)
     elif kind == "lever":
         for item in payload:
-            jd = item.get("description", "") + "".join(
-                "<h3>" + section["text"] + "</h3>" + section["content"]
-                for section in item.get("lists", []) if section.get("text")
+            base_desc = item.get("description") or ""
+            sections = item.get("lists") if isinstance(item.get("lists"), list) else []
+            jd = base_desc + "".join(
+                f"<h3>{section['text']}</h3>{section.get('content') or ''}"
+                for section in sections if isinstance(section, dict) and section.get("text")
             )
-            categories = item["categories"]
-            locations = [categories.get("location", ""), *(categories.get("allLocations") or [])]
-            yield (item["text"], feed["company"], "; ".join(dict.fromkeys(filter(None, locations))),
-                   item["applyUrl"], jd, item.get("publishedAt"), categories.get("commitment"))
+            categories = item.get("categories") if isinstance(item.get("categories"), dict) else {}
+            raw_locations = [categories.get("location"), *(categories.get("allLocations") or [])]
+            location = "; ".join(dict.fromkeys(
+                loc.strip() for loc in raw_locations if isinstance(loc, str) and loc.strip()
+            ))
+            yield (item.get("text"), feed["company"], location,
+                   item.get("applyUrl"), jd, item.get("publishedAt"), categories.get("commitment"))
     elif kind == "ashby":
         for item in payload["jobs"]:
             if item.get("isListed", True):
                 locations = []
                 for entry in [item, *(item.get("secondaryLocations") or [])]:
-                    address = (entry.get("address") or {}).get("postalAddress") or {}
-                    locations.append(", ".join(filter(None, (entry.get("location"), address.get("addressCountry")))))
-                yield (item["title"], feed["company"], "; ".join(dict.fromkeys(filter(None, locations))),
-                       item["applyUrl"], item.get("descriptionHtml", ""), item.get("publishedAt"),
+                    if not isinstance(entry, dict):
+                        continue
+                    postal = (entry.get("address") or {}).get("postalAddress") if isinstance(entry.get("address"), dict) else {}
+                    country = postal.get("addressCountry") if isinstance(postal, dict) else None
+                    parts = [p.strip() for p in (entry.get("location"), country) if isinstance(p, str) and p.strip()]
+                    if parts:
+                        locations.append(", ".join(parts))
+                yield (item.get("title"), feed["company"], "; ".join(dict.fromkeys(locations)),
+                       item.get("applyUrl"), item.get("descriptionHtml") or "", item.get("publishedAt"),
                        item.get("employmentType"))
     elif kind == "curated":
         for item in payload:
@@ -653,7 +711,7 @@ def select_new(jobs, seen, limit):
     candidates.sort(key=lambda item: (not item.followed, not item.target_year_stated,
                                       not item.full_time_stated))
     for job in candidates:
-        if job.url_hash in urls or job.job_hash in hashes:
+        if job.url_hash in urls:
             continue
         selected.append(job)
         urls.add(job.url_hash)
