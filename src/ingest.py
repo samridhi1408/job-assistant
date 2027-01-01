@@ -93,12 +93,13 @@ NON_PERMANENT = re.compile(
     r"contract(?:or|[- ]to[- ]hire)?|post[- ]?doc(?:toral)?|fellowship|returnship|volunteer)\b"
     r"|\bfixed[- ]term\b", re.I
 )
-FULL_TIME = re.compile(r"\b(?:full[-_ ]?time|permanent|regular)\b", re.I)
+FULL_TIME = re.compile(r"\b(?:full[-_ ]?time|permanent|regular|salaried(?: employee)?)\b", re.I)
 EMPLOYMENT_LABEL = re.compile(r"^(?:employment|job|position) type\s*:\s*(.+)$", re.I)
 EARLY_CAREER = (
     r"(?:new (?:college )?grad(?:uate)?s?|(?:university|college|recent) grad(?:uate)?s?|"
     r"early[- ]career|entry[- ]level|campus hire|graduate (?:program|programme))"
 )
+EARLY_CAREER_TITLE = re.compile(rf"\b{EARLY_CAREER}\b", re.I)
 ENTRY_TITLE = re.compile(
     rf"\b(?:{EARLY_CAREER}|junior|jr\.?|associate|trainee)\b|"
     r"\b(?:engineer|scientist|developer|analyst|programmer|biologist|bioinformatician|"
@@ -414,14 +415,17 @@ def make_job(title, company, location, url, markup, posted_at=None, employment="
     full_time = bool(full_time_feed or any(FULL_TIME.search(value) for value in
                                          [employment, title, *labeled_employment])
                      or any(FULL_TIME_STATEMENT.search(line) for line in description_lines))
-    if not full_time:
-        return None
     # The current year in a copyright notice or a past milestone is not a start date.
     title_years = set(re.findall(r"\b20[2-3]\d\b", title))
     cohort_years = title_years or {year for match in COHORT.findall(context) for year in match if year}
     if cohort_years and TARGET_YEAR not in cohort_years:
         return None
     target_year = TARGET_YEAR in cohort_years or bool(re.search(r"\b2027\b", season))
+    # Many Greenhouse boards (e.g. Databricks) omit an explicit Employment Type
+    # label on salaried 2027 New Grad / Early Career roles.
+    early_career_2027 = bool(target_year and EARLY_CAREER_TITLE.search(title))
+    if not (full_time or early_career_2027):
+        return None
     url = canonical_url(url)
     identity = "|".join(
         " ".join(re.findall(r"\w+", value.lower()))

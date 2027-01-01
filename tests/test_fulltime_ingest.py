@@ -289,6 +289,43 @@ class FullTimeIngestTests(unittest.TestCase):
             jobs, errors = ingest.ingest([lv], {}, None)
         self.assertEqual((errors, [job.url for job in jobs]), (0, ["https://jobs.lever.co/ex/1"]))
 
+    def test_2027_new_grad_and_salaried_roles_are_not_dropped(self):
+        databricks = ingest.make_job(
+            "AI FDE (Forward Deployed Engineer) - New Grad (2027)",
+            "Databricks",
+            "New York City, New York; San Francisco, California",
+            "https://databricks.com/company/careers/open-positions/job?gh_jid=8975456002",
+            "<p>You will graduate by Spring 2027 with a degree in CS.</p>",
+            "2026-12-23T13:42:43-05:00",
+            "",
+        )
+        self.assertIsNotNone(databricks)
+        self.assertTrue(databricks.target_year_stated)
+        self.assertFalse(databricks.full_time_stated)
+
+        roblox = ingest.make_job(
+            "[2027] Machine Learning Engineer, Early Career",
+            "Roblox",
+            "San Mateo, CA, United States",
+            "https://careers.roblox.com/jobs/1",
+            "<p>Build ML systems.</p>",
+            "2026-12-15T00:00:00+00:00",
+            "Salaried Employee",
+        )
+        self.assertIsNotNone(roblox)
+        self.assertTrue(roblox.full_time_stated)
+        self.assertTrue(roblox.target_year_stated)
+
+        # Contract/intern/2026 roles must still be rejected even with New Grad in title.
+        self.assertIsNone(ingest.make_job(
+            "AI FDE - New Grad (2027)", "Databricks", "San Francisco, CA",
+            "https://example.com/jobs/c", "<p>Employment type: Contract</p>", employment="",
+        ))
+        self.assertIsNone(ingest.make_job(
+            "AI FDE - New Grad (2026)", "Databricks", "San Francisco, CA",
+            "https://example.com/jobs/old", "", employment="",
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
